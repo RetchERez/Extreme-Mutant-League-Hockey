@@ -10,11 +10,11 @@ A gore and personality update for Mutant League Hockey (Sega Genesis / Mega Driv
 - Death effects for every body type: trolls and goalies bleed and throw flesh, bone and teeth; skeletons throw bones, a ribcage and a jaw; robots throw bolts, plates and springs and leak oil
 - Trolls bleed when dazed by a big hit; pools stay under the knocked out
 - Debris drawn at the game's own sprite scale, in colors that match every team
-- Body parts add up: no extra eyes or a second skull; robots and skeletons never bleed
+- Body parts add up: no extra eyes or a second skull; robots never bleed
 
 **Fights**
 - Faces take damage as health drops: clean, then three damage stages, each worse than the last
-- Trolls bruise, swell and bleed; skeletons crack and lose chips with no blood; robots dent, crack, spark and leak oil
+- Trolls bruise, swell and bleed; skeletons crack and lose chips; robots dent, crack, spark and leak oil
 - Chunks fly on every landed punch, more on power punches and knockouts
 - Robots squirt dark oil instead of blood
 - Fights start more often at every Death Index setting
@@ -45,7 +45,7 @@ Hockey rules, teams, rinks, hazards, AI and controls are unchanged.
 Download `XMLH_v1.0.bps` from the release and apply it to a clean ROM with any BPS patcher (Floating IPS, beat or Rom Patcher JS).
 
 - Clean ROM: Mutant League Hockey (USA, Europe), 2,097,152 bytes, CRC32 `3529180F`
-- Result: 4,194,304 bytes, CRC32 `8FC07C6B`
+- Result: 4,194,304 bytes, CRC32 `A0FFC386`
 
 Raise the Death Index in the setup menu to see deaths and fights more often.
 

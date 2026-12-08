@@ -190,7 +190,7 @@ PARTS = {
 }
 SETS = {  # what flies off a fighter that takes a punch (picked in order, wrapping). Robots never bleed.
     'troll': ['drop', 'blob', 'drop', 'gob', 'tooth', 'drop', 'meat', 'blob', 'drop', 'eye'],
-    'skel': ['chip', 'bone', 'shard', 'chip', 'btooth', 'shard', 'jaw', 'chip', 'bone', 'shard'],
+    'skel': ['chip', 'bone', 'shard', 'chip', 'tooth', 'shard', 'jaw', 'chip', 'bone', 'shard'],
     'robot': ['spark', 'plate', 'bolt', 'oil', 'nut', 'spark', 'plate', 'oil', 'bolt', 'spark'],
 }
 
@@ -365,7 +365,7 @@ class Hard(Canvas):
         """a 2 px wide run down the surface (marrow on bone, oil on metal) ending in a fat drop"""
         for i in range(n):
             if not (self.inb(x, y) and self.ok[y][x]) or self.p[y][x] == 0: y -= 1; break
-            if c1 == RED and self.p[y][x] not in RAMP + (RED, DKRED): y -= 1; break   # blood runs over skin only
+            if c1 == RED and self.kind == 'troll' and self.p[y][x] not in RAMP + (RED, DKRED): y -= 1; break   # troll blood runs over skin only
             self.put(x, y, c1)
             if w > 1 and self.get(x + 1, y) > 0 and self.ok[y][min(x + 1, self.W - 1)]: self.put(x + 1, y, c2)
             y += 1
@@ -526,7 +526,7 @@ def damage_hard(kind, px, stage, seed):
                     cv.cave(x, y, 2); cv.crack(x, y - 3, 8, -math.pi / 2)
                 for (x, y) in pick(cv, inner, 1 + big):
                     pts = cv.crack(x, y, 12)
-                    ex, ey = max(pts, key=lambda p: p[1]); cv.crack(ex, ey + 1, 6, math.pi / 2)   # skeletons never bleed: the crack runs on
+                    ex, ey = max(pts, key=lambda p: p[1]); cv.runoff(ex, ey + 1, 9, RED, DKRED)
                 for (x, y) in pick(cv, deep, 1 if big else 0):
                     cv.cave(x, y, 2)
                     for a in (-2.0, 1.0): cv.crack(x + int(3 * math.cos(a)), y + int(3 * math.sin(a)), 7, a)
@@ -537,7 +537,7 @@ def damage_hard(kind, px, stage, seed):
                 for (x, y) in pick(cv, deep, 1 if big else 0):
                     cv.cave(x, y, 3)
                     for a in (-2.3, -0.8, 0.9): cv.crack(x + int(4 * math.cos(a)), y + int(4 * math.sin(a)), 7, a)
-                    cv.crack(x, y + 3, 6, math.pi / 2)
+                    cv.runoff(x, y + 3, 9, RED, DKRED)
                 for (x, y) in pick(cv, sock, 1): cv.cave(x, y, 3)
                 # last stage is extreme: the skull is coming apart
                 cv.safe_chip(top, 4); cv.safe_chip(rim, 3)
@@ -546,7 +546,7 @@ def damage_hard(kind, px, stage, seed):
                     for a in (-1.9, 0.2, 2.4): cv.crack(x + int(3 * math.cos(a)), y + int(3 * math.sin(a)), 8, a)
                 for (x, y) in pick(cv, inner, 2 + big):
                     pts = cv.crack(x, y, 9)
-                    ex, ey = max(pts, key=lambda p: p[1]); cv.crack(ex, ey + 1, 5 + cv.r.randint(0, 3), math.pi / 2)
+                    ex, ey = max(pts, key=lambda p: p[1]); cv.runoff(ex, ey + 1, 9 + cv.r.randint(0, 5), RED, DKRED)
                 for (x, y) in pick(cv, inner, 1 + big): cv.scuff(x, y, 3)
         else:
             vis, eyes = cv.visor()

@@ -9,7 +9,7 @@ Gore
 - Body parts add up: no extra eyes or skulls, and pieces that fly off stay on the ice until the animation ends
 - At most 3 added pieces per frame
 Fights
-- Faces take damage as health drops, in three stages after the clean face: trolls bruise, swell and bleed; skeletons crack and lose chips with no blood; robots dent, crack and spark
+- Faces take damage as health drops, in three stages after the clean face: trolls bruise, swell and bleed; skeletons crack and lose chips; robots dent, crack and spark
 - Chunks fly off on every landed punch, more on power punches and knockouts: blood, teeth and flesh from trolls, bone chips from skeletons, bolts, plates and sparks from robots
 - Robots squirt oil instead of blood
 - Fights start more often at every Death Index setting
