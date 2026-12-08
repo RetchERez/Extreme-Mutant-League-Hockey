@@ -1,0 +1,6 @@
+*.md.bak
+*.bin
+*.gen
+*.smd
+*.lrstate
+__pycache__/

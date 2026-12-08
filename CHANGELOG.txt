@@ -1,0 +1,25 @@
+EXTREME MUTANT LEAGUE HOCKEY CHANGELOG
+By RetchERezzed
+
+v1.0 (2026-12-08)
+Gore
+- Death effects for every body type: trolls and goalies bleed and throw flesh, bone and teeth; skeletons throw bones, a ribcage and a jaw; robots throw bolts, plates and springs and leak oil
+- Trolls bleed when dazed by a big hit; pools stay under the knocked out
+- Debris drawn at the game's own sprite scale, in colors that match every team
+- Body parts add up: no extra eyes or skulls, and pieces that fly off stay on the ice until the animation ends
+- At most 3 added pieces per frame
+Fights
+- Faces take damage as health drops, in three stages after the clean face: trolls bruise, swell and bleed; skeletons crack and lose chips; robots dent, crack and spark
+- Chunks fly off on every landed punch, more on power punches and knockouts: blood, teeth and flesh from trolls, bone chips from skeletons, bolts, plates and sparks from robots
+- Robots squirt oil instead of blood
+- Fights start more often at every Death Index setting
+Speed
+- Some of the game's own math and sprite routines run faster with exactly the same results; about 10% more game updates per second in live play
+Death replays
+- The game's own replay starts by itself after a death, in slow motion, starting just before it; any button skips it
+- A second death within about 45 seconds of play does not replay again
+Title screen
+- EXTREME title logo
+Coaches and refs
+- 116 new coach lines across all eight coaches; every coach now has something to say in every situation
+- New lines for the new-ref screen
