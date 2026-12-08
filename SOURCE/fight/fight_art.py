@@ -96,7 +96,7 @@ class Canvas:
     def drip(self, x, y, n):
         for i in range(n):
             c = self.get(x, y)
-            if c == 0 or c in (GREY, LGREY, BLACK, 2, 3, 11): y -= 1; break
+            if c not in RAMP + (RED, DKRED): y -= 1; break
             self.put(x, y, RED if (i % 3) else DKRED if i else RED)
             y += 1
         if self.get(x, y) in (RED, DKRED):
@@ -155,21 +155,8 @@ def damage(kind, px, stage, seed):
     (near eyes / teeth / visor) so bodies in the same block stay clean."""
     if kind != 'troll':
         return damage_hard(kind, px, stage, seed)
+    # trolls: a few bold marks per head block, added stage by stage (no all-over streaks)
     out = [row[:] for row in px]
-    for s in range(1, stage + 1):
-        cv = Canvas(out, random.Random(seed * 7 + s))
-        face = cv.face_pixels(FEAT[kind], 11)
-        if not face: break
-        edge = [p for p in cv.edge_ramp() if p in set(face)] or face
-        n = 1 + len(face) // 260
-        if kind == 'troll':
-            # 1: swelling and a split brow; 2: black eye, gashes that bleed; 3: face pulped, blood running
-            for (x, y) in pick(cv, face, n * s): cv.bruise(x, y, 2 + s, core=s >= 2)
-            for (x, y) in pick(cv, face, n * s): cv.cut(x, y, 2 + s, 3 * s + (8 if s == 3 else 0))
-            if s == 3:   # pouring from the lowest face pixels (nose, mouth, chin)
-                low = sorted(face, key=lambda p: -p[1])[:max(4, len(face) // 6)]
-                for (x, y) in pick(cv, low, 2 + n): cv.drip(x, y, 10 + cv.r.randint(0, 8))
-                for (x, y) in pick(cv, edge, 1): cv.chip(x, y, 1)
     for st in range(1, stage + 1):
         out = troll_more(out, px, st, seed)
     if stage == 3:
@@ -188,6 +175,7 @@ PARTS = {
     'blob':  T(['........', '.kkk.kk.', 'krrrkrrk', 'krwrrrdk', 'krrrrddk', '.kdrrdk.', '..kddk..', '...kk...'], K),
     'gob':   T(['..kk....', '.krrk.k.', 'krwrkkrk', 'krrrrrdk', '.kdrrdk.', 'kdk.kk..', 'kk......', '........'], K),
     'tooth': T(['........', '..kkkk..', '.kwwwlk.', '.kwwwlk.', '.kwwlgk.', '..kwgk..', '..krdk..', '...kk...'], K),
+    'btooth': T(['........', '..kkkk..', '.kwwwlk.', '.kwwwlk.', '.kwwlgk.', '..kwgk..', '..kggk..', '...kk...'], K),   # skeleton: no blood on the root
     'meat':  T(['........', '..kkkk..', '.k112kk.', 'k1122rdk', 'k123rrdk', '.kdrrdk.', '..kkkk..', '........'], K),
     'eye':   T(['..kkkk..', '.kwwwwk.', 'kwwkkwlk', 'kwwkkwlk', 'kwwwwllk', '.klllgk.', '..kkrk..', '....rd..'], K),
     'bone':  T(['........', 'kk...kk.', 'k1k.k12k', '.k1k12k.', '..k12k..', '.k123k..', 'k13k.k3k', 'kk...kk.'], K),
@@ -202,7 +190,7 @@ PARTS = {
 }
 SETS = {  # what flies off a fighter that takes a punch (picked in order, wrapping). Robots never bleed.
     'troll': ['drop', 'blob', 'drop', 'gob', 'tooth', 'drop', 'meat', 'blob', 'drop', 'eye'],
-    'skel': ['chip', 'bone', 'shard', 'chip', 'tooth', 'shard', 'jaw', 'chip', 'bone', 'shard'],
+    'skel': ['chip', 'bone', 'shard', 'chip', 'btooth', 'shard', 'jaw', 'chip', 'bone', 'shard'],
     'robot': ['spark', 'plate', 'bolt', 'oil', 'nut', 'spark', 'plate', 'oil', 'bolt', 'spark'],
 }
 
@@ -377,6 +365,7 @@ class Hard(Canvas):
         """a 2 px wide run down the surface (marrow on bone, oil on metal) ending in a fat drop"""
         for i in range(n):
             if not (self.inb(x, y) and self.ok[y][x]) or self.p[y][x] == 0: y -= 1; break
+            if c1 == RED and self.p[y][x] not in RAMP + (RED, DKRED): y -= 1; break   # blood runs over skin only
             self.put(x, y, c1)
             if w > 1 and self.get(x + 1, y) > 0 and self.ok[y][min(x + 1, self.W - 1)]: self.put(x + 1, y, c2)
             y += 1
@@ -537,7 +526,7 @@ def damage_hard(kind, px, stage, seed):
                     cv.cave(x, y, 2); cv.crack(x, y - 3, 8, -math.pi / 2)
                 for (x, y) in pick(cv, inner, 1 + big):
                     pts = cv.crack(x, y, 12)
-                    ex, ey = max(pts, key=lambda p: p[1]); cv.runoff(ex, ey + 1, 9, RED, DKRED)
+                    ex, ey = max(pts, key=lambda p: p[1]); cv.crack(ex, ey + 1, 6, math.pi / 2)   # skeletons never bleed: the crack runs on
                 for (x, y) in pick(cv, deep, 1 if big else 0):
                     cv.cave(x, y, 2)
                     for a in (-2.0, 1.0): cv.crack(x + int(3 * math.cos(a)), y + int(3 * math.sin(a)), 7, a)
@@ -548,7 +537,7 @@ def damage_hard(kind, px, stage, seed):
                 for (x, y) in pick(cv, deep, 1 if big else 0):
                     cv.cave(x, y, 3)
                     for a in (-2.3, -0.8, 0.9): cv.crack(x + int(4 * math.cos(a)), y + int(4 * math.sin(a)), 7, a)
-                    cv.runoff(x, y + 3, 9, RED, DKRED)
+                    cv.crack(x, y + 3, 6, math.pi / 2)
                 for (x, y) in pick(cv, sock, 1): cv.cave(x, y, 3)
                 # last stage is extreme: the skull is coming apart
                 cv.safe_chip(top, 4); cv.safe_chip(rim, 3)
@@ -557,7 +546,7 @@ def damage_hard(kind, px, stage, seed):
                     for a in (-1.9, 0.2, 2.4): cv.crack(x + int(3 * math.cos(a)), y + int(3 * math.sin(a)), 8, a)
                 for (x, y) in pick(cv, inner, 2 + big):
                     pts = cv.crack(x, y, 9)
-                    ex, ey = max(pts, key=lambda p: p[1]); cv.runoff(ex, ey + 1, 9 + cv.r.randint(0, 5), RED, DKRED)
+                    ex, ey = max(pts, key=lambda p: p[1]); cv.crack(ex, ey + 1, 5 + cv.r.randint(0, 3), math.pi / 2)
                 for (x, y) in pick(cv, inner, 1 + big): cv.scuff(x, y, 3)
         else:
             vis, eyes = cv.visor()
@@ -614,29 +603,30 @@ def troll_wound(cv, x, y, r, bone):
 
 
 def troll_more(out, clean, st, seed):
-    """what makes each troll stage clearly worse than the last
-    1 (75 %): a swollen bruised eye, a cut that bleeds, a nosebleed
-    2 (50 %): a black eye, an open wound, blood running down the face"""
+    """what makes each troll stage clearly worse than the last, with a fixed number of marks
+    1 (75 %): a swollen bruise, a short cut, a nosebleed
+    2 (50 %): a black eye, an open wound with blood running from it
+    3 (25 %): troll_extreme adds the knocked-out eye, a deep wound with bone and a torn ear / scalp"""
     if st == 3: return out
     out = [row[:] for row in out]
     cv = Hard(out, random.Random(seed * 17 + st), 'troll')
-    mats = cv.mats()
-    if len(mats) < 40: return out
+    if len(cv.mats()) < 40: return out
     face = cv.face_pixels(FEAT['troll'], 12)
     if not face: return out
+    small = len(face) < 60                       # only a sliver of face in this block: bruise it, nothing more
     low = sorted(face, key=lambda p: -p[1])[:max(3, len(face) // 6)]
     if st == 1:
-        for (x, y) in pick(cv, face, 1): cv.bruise(x, y, 4, core=True)
-        for (x, y) in pick(cv, face, 1):
-            cv.cut(x, y, 4, 4); cv.runoff(x, y + 1, 7, RED, DKRED)
-        for (x, y) in pick(cv, low, 1): cv.runoff(x, y, 8, RED, DKRED)
+        for (x, y) in pick(cv, face, 1): cv.bruise(x, y, 4, core=False)
+        if not small:
+            for (x, y) in pick(cv, face, 1): cv.cut(x, y, 4, 3)
+            for (x, y) in pick(cv, low, 1): cv.runoff(x, y, 5, RED, DKRED)
     if st == 2:
         for (x, y) in pick(cv, face, 1): cv.bruise(x, y, 5, core=True)
-        for (x, y) in pick(cv, face, 1):
-            pts = troll_wound(cv, x, y, 2, False)
-            if pts:
-                bx, by = max(pts, key=lambda p: p[1]); cv.runoff(bx, by + 1, 11, RED, DKRED)
-        for (x, y) in pick(cv, low, 2): cv.runoff(x, y, 10 + cv.r.randint(0, 4), RED, DKRED)
+        if not small:
+            for (x, y) in pick(cv, face, 1):
+                pts = troll_wound(cv, x, y, 2, False)
+                if pts:
+                    bx, by = max(pts, key=lambda p: p[1]); cv.runoff(bx, by + 1, 7, RED, DKRED)
     return tidy(out, clean)
 
 
@@ -647,8 +637,9 @@ def troll_extreme(out, clean, seed):
     cv = Hard(out, random.Random(seed * 13 + 3), 'troll')
     mats = cv.mats()
     if len(mats) < 40: return tidy(out, clean)
-    face = cv.face_pixels(FEAT['troll'], 12) or cv.inner(2) or mats
-    big = len(mats) > 150
+    face0 = cv.face_pixels(FEAT['troll'], 12)
+    face = face0 or cv.inner(2) or mats
+    small = len(face0) < 60
     rim = cv.rim(); top = sorted(rim, key=lambda p: p[1])[:max(3, len(rim) // 4)]
     # eye: a white blob in the upper half of the face goes dark and bloody
     ys = sorted(p[1] for p in face); mid = ys[len(ys) // 2] if ys else 0
@@ -664,9 +655,9 @@ def troll_extreme(out, clean, seed):
         for (x, y) in seen: cv.put(x, y, DKRED)
         cx = sum(x for x, y in seen) // len(seen); cy = sum(y for x, y in seen) // len(seen)
         cv.put(cx, cy, BLACK); cv.put(cx + 1, cy, BLACK)
-        cv.runoff(cx, cy + 1, 10 + cv.r.randint(0, 6), RED, DKRED)
+        cv.runoff(cx, cy + 1, 6 + cv.r.randint(0, 3), RED, DKRED)
     # deep wounds: dark-red pit, red rim, lit upper lip, bone showing in the middle, blood running
-    for (x, y) in pick(cv, face, 2 + big):
+    for (x, y) in pick(cv, face, 0 if small else 1):
         r = 3
         pts = [(xx, yy) for (xx, yy) in cv.blob(x, y, r) if cv.mat(xx, yy)]
         S = set(pts)
@@ -677,7 +668,7 @@ def troll_extreme(out, clean, seed):
             if (xx, yy + 1) in S: cv.lite(xx, yy)
             else: cv.put(xx, yy, BLACK if (xx, yy - 1) in S else 9)
         if pts:
-            bx, by = max(pts, key=lambda p: p[1]); cv.runoff(bx, by + 1, 10 + cv.r.randint(0, 6), RED, DKRED)
+            bx, by = max(pts, key=lambda p: p[1]); cv.runoff(bx, by + 1, 7 + cv.r.randint(0, 3), RED, DKRED)
     # torn chunk: the new edge bleeds
     res = cv.safe_chip(top, 3)
     if res:
