@@ -17,6 +17,9 @@ import argparse, hashlib, json, struct, sys, tempfile, zlib, importlib.util
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+HITBLOOD = {'on': False}   # set by --hitblood
+STAINS = {'on': False}                                         # --stains (src/extreme/stains.py)
+MENULOGO = {'on': False}   # set by --menulogo (Hockey)
 V10 = HERE / 'v1_0'
 sys.path.insert(0, str(V10))
 U16 = lambda b, a: struct.unpack_from('>H', b, a)[0]
@@ -81,7 +84,19 @@ def football(src, out, manifest, cap, blood=False, blood_cap=None, title=False, 
         sys.path.insert(0, str(HERE / 'text')); import lines_patch
         assert len(b) == 0x400000 and b[0x3E0000:0x3F0000] == b'\xff' * 0x10000
         end, lines_report = lines_patch.football(b, 0x3E0000, 0x3F0000)
-    import fb_speed                                              # bit-exact faster routines (src/fixes/fb_speed.py)
+    if HITBLOOD['on']:                                           # spray on every big hit (src/extreme/hitblood.py)
+        assert blood, '--hitblood needs --blood'
+        sys.path.insert(0, str(HERE / 'extreme')); import hitblood
+        _, parts_report['hitblood'] = hitblood.apply_football(orig, b, offs, blood_cap)
+    if STAINS['on']:                                             # lasting stains on the field (src/extreme/stains.py)
+        assert blood, '--stains needs --blood'
+        sys.path.insert(0, str(HERE / 'extreme')); import stains
+        _, parts_report['stains'] = stains.apply_football(orig, b)
+    if '--extreme' in sys.argv:                                  # EXTREME Death Index + more reserves (src/extreme/fb_rules.py)
+        assert blood, '--extreme needs --blood (4 MiB ROM; boot sum recomputed below)'
+        sys.path.insert(0, str(HERE / 'extreme')); import fb_rules
+        parts_report['extreme_rules'] = fb_rules.apply(orig, b)
+    import fb_speed                                             # bit-exact faster routines (src/fixes/fb_speed.py)
     parts_report['speed'] = fb_speed.apply(orig, b)
     if blood or title or replay or lines:
         # group record pointers and title hooks live in the checksummed first MiB:
@@ -161,7 +176,23 @@ def hockey(src, out, manifest, caps, blood=False, blood_cap=None, title=False, r
     if fight:
         sys.path.insert(0, str(HERE / 'fight')); import fight_patch
         end, fight_report, _ = fight_patch.apply(b, 0x3B0000, 0xFFF900)   # RAM $FFF900+ unused in clean soaks and fights
-    import hk_speed                                              # bit-exact faster routines (src/fixes/hk_speed.py)
+    if HITBLOOD['on']:                                           # spray on every big hit (src/extreme/hitblood.py)
+        assert blood, '--hitblood needs --blood'
+        sys.path.insert(0, str(HERE / 'extreme')); import hitblood
+        _, parts_report['hitblood'] = hitblood.apply_hockey(orig, b, blood_cap)
+    if MENULOGO['on']:                                           # EXTREME setup-menu logo (src/extreme/hk_menulogo.py)
+        assert blood, '--menulogo needs --blood (4 MiB ROM)'
+        sys.path.insert(0, str(HERE / 'extreme')); import hk_menulogo
+        _, parts_report['menulogo'] = hk_menulogo.apply(orig, b, 0x340000, 0x360000)
+    if STAINS['on']:                                             # lasting stains on the ice (src/extreme/stains.py)
+        assert blood, '--stains needs --blood (4 MiB ROM)'
+        sys.path.insert(0, str(HERE / 'extreme')); import stains
+        _, parts_report['stains'] = stains.apply_hockey(orig, b)
+    if '--extreme' in sys.argv:                                  # EXTREME Death Index, fights, reserve call-ups (src/extreme/hk_rules.py)
+        assert blood, '--extreme needs --blood (4 MiB ROM)'
+        sys.path.insert(0, str(HERE / 'extreme')); import hk_rules
+        _, parts_report['extreme_rules'] = hk_rules.apply(orig, b)
+    import hk_speed                                             # bit-exact faster routines (src/fixes/hk_speed.py)
     parts_report['speed'] = hk_speed.apply(orig, b)
     struct.pack_into('>I', b, 0x1FFD7C, sum(U32(b, i) for i in range(0, 0x1FFD60, 4) if i != 0x18C) & 0xffffffff)
     struct.pack_into('>H', b, 0x18E, 0)
@@ -188,7 +219,11 @@ if __name__ == '__main__':
     ap.add_argument('--replay', action='store_true', help='automatic slow-motion death replay (src/replay)')
     ap.add_argument('--lines', action='store_true', help='more coach and ref lines (src/text)')
     ap.add_argument('--fight', action='store_true', help='Hockey fight gore: damaged faces, flying chunks, more fights (src/fight)')
-    a = ap.parse_args()
+    ap.add_argument('--hitblood', action='store_true', help='spray on every big hit: blood, oil, bone chips (src/extreme/hitblood.py)')
+    ap.add_argument('--menulogo', action='store_true', help='Hockey: EXTREME setup-menu logo (src/extreme/hk_menulogo.py)')
+    ap.add_argument('--extreme', action='store_true', help='EXTREME top Death Index and reserve call-ups; Hockey also more fights (src/extreme/hk_rules.py, fb_rules.py)')
+    ap.add_argument('--stains', action='store_true', help='lasting blood/oil stains on the field and ice (src/extreme/stains.py)')
+    a = ap.parse_args(); HITBLOOD['on'] = a.hitblood; MENULOGO['on'] = a.menulogo; STAINS['on'] = a.stains
     if a.game == 'football':
         football(a.src, a.out, a.manifest, cap_val(a.cap), a.blood, cap_val(a.blood_cap), a.title, a.replay, a.lines)
     else:

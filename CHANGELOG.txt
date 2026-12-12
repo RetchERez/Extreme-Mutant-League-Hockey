@@ -8,6 +8,12 @@ Gore
 - Debris drawn at the game's own sprite scale, in colors that match every team
 - Body parts add up: no extra eyes or skulls, and pieces that fly off stay on the ice until the animation ends
 - At most 3 added pieces per frame
+Extreme
+- Every big check throws a spray: blood, oil or bone chips by body type, goalies included
+- Lasting blood, oil and bone-dust stains on the ice where players died; cleared when the period ends; hidden in the replay until the death happens
+- Death Index ANNIHILATION deals 3x damage; fight chance per contact at ANNIHILATION $500 (was $288)
+- Reserve call-ups: when the bench has nobody healthy, a dead slot comes back at full health, so a game never ends for lack of players
+- EXTREME setup-menu logo
 Fights
 - Faces take damage as health drops, in three stages after the clean face: trolls bruise, swell and bleed; skeletons crack and lose chips; robots dent, crack and spark
 - Chunks fly off on every landed punch, more on power punches and knockouts: blood, teeth and flesh from trolls, bone chips from skeletons, bolts, plates and sparks from robots
