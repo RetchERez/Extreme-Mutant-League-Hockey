@@ -17,19 +17,32 @@ Hockey (all addresses from the clean ROM; QA scripts and captures in qa/stains/)
 What the patch does:
 - $24CFC: pattern pointer -> a copy of the rink patterns + 16 stain tiles, count $3DE -> $3EE,
   so the stain tiles load (tiles $3DF-$3EE) and are reserved in the tile allocator wherever the rink is.
-- $8AC4: jmp to the death hook: up to 2x2 stain cells around the feet, only on plain ice cells;
-  each cell is kept in a RAM list (cell index, nametable word) and queued to VRAM when on the live window.
-- $14CD0: draw callback -> wrapper: original draw first, then one queued word per stain cell
-  inside the drawn rectangle (DMA queue is FIFO, so the stain lands after the row).
-- The list is cleared when the period byte $FFB076 changes (new period / new game).
-- Replays (the game's own, top-level state $B05E = 7): every list cell carries the absolute number of the
-  recorded frame of its death ($9D2C ring drop / $9D04 stream reset keep the frame base); the hook in the
-  replay frame draw ($9F86) hides cells whose death is later than the replayed frame (plain ice word queued)
-  and shows them again when the replay reaches it; the replay exit ($9F5E) shows every hidden cell again.
+- $8AC4: jmp to the death hook: 1-2 splats of 2x2 cells around the body (blood / oil / bone remains); each splat is
+  one RAM list entry (top-left cell, style, mask of its cells that are plain ice, death frame); only the masked
+  cells are ever written, and they are queued to VRAM at once when on the live window.
+- $14CD0: draw callback -> wrapper: original draw first, then one queued word per stain cell inside the drawn
+  rectangle (DMA queue is FIFO, so the stain lands after the row; list order = death order, so the newest splat wins
+  a shared cell). One unsigned compare rejects a splat whose two rows miss the rectangle.
+- Nametable words come from a ROM table (4 words per style), so styles can reuse the tiles flipped: bone remains have
+  4 styles (bone + skull, mirrored; two bones, mirrored) from one 2x2 set, no upside-down skull.
+- The list is cleared when the period byte $FFB076 changes (new period / new game); 165 splats (~80 deaths) fit.
+- Replays (the game's own, top-level state $B05E = 7): every entry carries the absolute number of the recorded frame
+  of its death ($9D2C ring drop / $9D04 stream reset keep the frame base); the hook in the replay frame draw ($9F86)
+  hides splats whose death is later than the replayed frame (each hidden cell gets what should show there: the
+  newest shown splat covering it, else the ROM ice word) and shows them again when the replay reaches it; the replay
+  exit ($9F5E) shows every hidden splat again, oldest first.
 
 Football: see the comment block above fb_code (plane A cells over the field, per-frame pass at the end of the
 camera follow $C6EBE and after the full redraw $C4F88, death hook $C95D8, replay hooks $1248/$138C/$13BA/$1A52;
-cleared when the half or the field changes).
+cleared when the half or the field changes; 128 splats per half in RAM $FF0000-$FF031E; bone remains in 4 styles
+from 4 tiles, $7DA/$7DB + $7E0/$7E1). The pass skips its walk when nothing it reads changed (camera cell, buffer
+origin, replay step, list, play) for FB_PASSES passes in a row, so a still camera costs ~60 cycles.
+In-field speech screens (coach, referee, player intros) and the score panels: the hook at $DBF34 takes every stain
+off in the field redraw before the bubble is drawn, and the pass keeps them off while bubble or panel cells sit in
+plane A rows 6-7 (their captions are sprites at the same priority as the stains), then draws them back.
+
+Hockey keeps a JMP to the draw callback at v1.0's address $327F3A: the game holds that pointer in RAM, so save states
+made on v1.0 keep working (code starts at $327F40).
 """
 import struct, sys
 from pathlib import Path
@@ -96,24 +109,31 @@ ART = {
         '................',
         '................'],
     'bone': [
+        '.kk.......kk....',
+        'kwwk.....kwwk...',
+        'kwwwkkkkkkwsk...',
+        '.kswwwwwwwwsk...',
+        'kwssskkkkksswk..',
+        'kssk.gggg.kssk..',
+        '.kk.......gkk...',
         '................',
-        '................',
-        '....g...........',
-        '...gwg.....g....',
-        '....g.....gsg...',
-        '...........g....',
-        '......gg........',
-        '.....gwsg...g...',
-        '......gg...gwg..',
-        '..g.........g...',
-        '.gsg....g.......',
-        '..g....gwg......',
-        '........g...g...',
-        '...........gsg..',
-        '............g...',
-        '................'],
+        '........kkkkk...',
+        '.kk....kwwwwwk..',
+        'kwsk..kwwwwwwsk.',
+        'kssk..kwkkwkksk.',
+        '.kkg..kwkkwkksk.',
+        '..g...kswwkwssk.',
+        '.......kswwssk..',
+        '........kkkkkg..'],
 }
 SETS = ('blood_a', 'blood_b', 'oil', 'bone')
+# Bone remains: 4 styles from the one 2x2 bone set (no extra tiles in Hockey). Per cell (TL, TR, BL, BR):
+# (quadrant of the 16x16 art 0 TL 1 TR 2 BL 3 BR, flip 1 = H, 2 = V, 3 = both). Bone + skull, mirrored; two bones
+# (bottom row = the top row turned 180 degrees, no skull), mirrored. No upside-down skull.
+BONE_STYLES = (((0, 0), (1, 0), (2, 0), (3, 0)),
+               ((1, 1), (0, 1), (3, 1), (2, 1)),
+               ((0, 0), (1, 0), (1, 3), (0, 3)),
+               ((1, 1), (0, 1), (0, 2), (1, 2)))
 
 
 def tiles16(rows, pal):
@@ -160,13 +180,18 @@ HK_DMA = 0x14806
 HK_DRAW = 0x14E6A
 HK_DEATH_SITE = 0x8AC4       # addq.b #1,$71(a5); rts
 HK_CB_SITE = 0x14CD0         # long immediate of move.l #$14E6A,$14(a5)
-# splat layouts (dx, dy of the 16x16 top-left from the feet, art set); the game leaves the corpse
-# (about 54x24 px, its own red pool included) on the ice, so blood splats sit at its edges
-SPLATS = {'flsa': [(-40, -22, 'blood_a'), (24, -14, 'blood_b')],
-          'flsb': [(-36, -12, 'blood_b'), (22, -24, 'blood_a')],
-          'robo': [(-8, -20, 'oil')],
-          'skel': [(-8, -12, 'bone')]}
-HK_N = 165                   # stain cells kept (6 bytes each: cell | hidden<<15, tile word, death frame)
+# splat layouts (dx, dy of the 16x16 top-left from the feet, style); the game leaves the corpse
+# (about 54x24 px, its own red pool or bone pile included) on the ice, so splats sit at its edges.
+# Styles: 0 blood_a, 1 blood_b, 2 oil, 3-6 bone (BONE_STYLES). Every other death of a kind uses layout B.
+SPLATS = {'flsa': [(-40, -22, 0), (24, -14, 1)],
+          'flsb': [(-36, -12, 1), (22, -24, 0)],
+          'robo': [(-8, -20, 2)],
+          'robb': [(-8, -20, 2)],
+          'skla': [(-38, -20, 3), (22, -14, 5)],
+          'sklb': [(-34, -12, 6), (20, -24, 4)]}
+HK_V10_WRAP = 0x327F3A       # v1.0's wrap entry (build/final/xmlh_v1.0.json): JMP stub kept there for old save states
+HK_MAGIC = 0x5B1A            # header word $FFF408: list layout marker
+HK_N = 165                   # splats kept (6 bytes each: top-left cell | hidden<<15, style, cell mask, death frame)
 ES = 6
 # replay (the game's own, $9DD0; top-level state $B05E = 7). Stream: struct $C2BE (+$A head, +$C read cursor,
 # buffer $FF0000, $8000 bytes), $C2CE = frames held. Frame i of a replay (1 = oldest) = absolute BASE + i.
@@ -177,11 +202,37 @@ HK_RST_SITE = 0x9D04         # clr.w $c2ce.w; clr.w $c2d2.w (stream reset)
 HK_EXIT_SITE = 0x9F5E        # lea $c2be.w,a5; move.w -6(a6),$c(a5) (replay exit)
 
 
+def style_quads():
+    """per style: 4 x (set index, quadrant, flip) for the cells TL, TR, BL, BR"""
+    out = [[(s, q, 0) for q in range(4)] for s in range(3)]
+    for st in BONE_STYLES:
+        out.append([(3, q, f) for q, f in st])
+    return out
+
+
+def hk_words(t0):
+    """ROM word table: 4 nametable words per style (palette 1 like the ice, flips per cell)"""
+    return b''.join(W(0x2000 | (f << 11) | (t0 + 4 * s + q)) for sty in style_quads() for s, q, f in sty)
+
+
+def _btst_dyn(d, disp, a):
+    """btst dN,disp(aM)"""
+    return W(0x0100 | (int(d[1]) << 9) | (5 << 3) | int(a[1])) + W(disp)
+
+
 def hk_code(org, ram, t0, tbl=None):
-    CNT, PER, BASE, ANYHID, ENT = ram, ram + 2, ram + 4, ram + 6, ram + 16
+    CNT, PER, BASE, ANYHID, NDEATH, MAG, ENT = ram, ram + 2, ram + 4, ram + 6, ram + 7, ram + 8, ram + 16
+    T = tbl or {}
+    WT = T.get('words', 0)
     a = A(org)
     # ---- chkper: clear the list when the period byte changes (stored +1, so 0 = never set)
     a.label('chkper')
+    a.cmpi('w', HK_MAGIC, MAG)             # not our layout (power-on RAM, or a save state made on v1.0 whose list held
+    a.br('beq', 'chk_m')                   # single cells): start empty
+    a.move('w', '#%d' % HK_MAGIC, MAG)
+    a.clr('w', CNT)
+    a.clr('b', ANYHID)
+    a.label('chk_m')
     a.move('w', '#0', 'd0')
     a.move('b', HK_PERIOD, 'd0')
     a.addq('w', 1, 'd0')
@@ -190,41 +241,104 @@ def hk_code(org, ram, t0, tbl=None):
     a.move('w', 'd0', PER)
     a.clr('w', CNT)
     a.label('chk_ok')
+    a.cmpi('w', HK_N, CNT)                 # never trust a count past the list
+    a.br('bls', 'chk_ret')
+    a.clr('w', CNT)
+    a.label('chk_ret')
     a.rts()
 
-    # ---- addcell: d0 = cell index, d1 = word -> a0 = entry (or 0 when full); keeps d2-d7
-    a.label('addcell')
-    a.move('w', 'd2', '-(a7)')
-    a.move('w', 'd3', '-(a7)')
-    a.lea(ENT, 'a0')
-    a.move('w', CNT, 'd2')
-    a.br('bra', 'ac_chk')
-    a.label('ac_lp')
-    a.move('w', '(a0)', 'd3')
-    a.andi('w', 0x1FFF, 'd3')
-    a.cmp('w', 'd3', 'd0')
-    a.br('beq', 'ac_set')
-    a.addq('l', ES, 'a0')
-    a.label('ac_chk')
-    a.dbra('d2', 'ac_lp')
-    a.cmpi('w', HK_N, CNT)
-    a.br('bcc', 'ac_full')
-    a.addq('w', 1, CNT)
-    a.move('w', 'd0', '(a0)')
-    a.label('ac_set')
-    a.move('w', 'd0', '(a0)')              # (clears the hidden bit)
-    a.move('w', 'd1', '$2(a0)')
-    a.move('w', BASE, 'd3')                # death frame = BASE + frames held + 1 (the one being recorded)
-    a.add('w', HK_FRAMES, 'd3')
-    a.addq('w', 1, 'd3')
-    a.move('w', 'd3', '$4(a0)')
-    a.move('w', '(a7)+', 'd3')
-    a.move('w', '(a7)+', 'd2')
-    a.rts()
-    a.label('ac_full')
-    a.suba_l_self('a0')
-    a.move('w', '(a7)+', 'd3')
-    a.move('w', '(a7)+', 'd2')
+    # ---- cells(a2 = entry, src mode): queue every masked cell of the entry whose row is on the live window.
+    # mode 'own' = the entry's own words, 'top' = what should show there now (newest shown splat, else the ice).
+    # Saves every register it uses (the game's DMA queue call $14806 changes d0-d3/a0/a1).
+    def cells(lbl, mode):
+        a.label(lbl)
+        a.movem_push(0xFF, 0x1F)
+        a.tst('w', HK_ALTVIEW)
+        a.br('bne', lbl + '_out')
+        a.cmpi('l', HK_MAP, HK_PB + 0xC)
+        a.br('bne', lbl + '_out')
+        for k in range(4):
+            sk = '%s_s%d' % (lbl, k)
+            a.btst(k, '$3(a2)')
+            a.br('beq', sk)
+            a.move('w', '(a2)', 'd0')
+            a.andi('w', 0x1FFF, 'd0')
+            off = (k & 1) + (k >> 1) * 64
+            if off: a.addi('w', off, 'd0')
+            a.move('w', 'd0', 'd4')            # cell index
+            a.move('w', 'd0', 'd1')
+            a.andi('w', 63, 'd0')              # cx
+            a.lsr_w(6, 'd1')                   # cy
+            a.move('w', 'd1', 'd2')
+            a.sub('w', HK_PB + 0x12, 'd2')     # live window? (cy - pos.y) unsigned < 32
+            a.cmpi('w', 32, 'd2')
+            a.br('bcc', sk)
+            a.andi('w', 31, 'd1')
+            a.lsl_w(6, 'd1')
+            a.add('w', 'd0', 'd1')
+            a.add('w', 'd1', 'd1')
+            a.add('w', HK_PB, 'd1')            # + plane VRAM base
+            if mode == 'own':
+                a.moveq(0, 'd0')
+                a.move('b', '$2(a2)', 'd0')
+                a.lsl_w(3, 'd0')
+                a.lea(WT + 2 * k, 'a0')
+                a.raw(W(0xD0C0))               # adda.w d0,a0
+            else:
+                a.move('w', 'd4', 'd0')
+                a.br('bsr', 'topsrc')          # a0 = source word for cell d0
+            a.moveq(2, 'd0')
+            a.jsr(HK_DMA)
+            a.label(sk)
+        a.label(lbl + '_out')
+        a.movem_pop(0xFF, 0x1F)
+        a.rts()
+    cells('qown', 'own')
+    cells('qtop', 'top')
+
+    # ---- topsrc: d0 = cell index -> a0 = word that should show there: the newest shown splat covering it, else the
+    # ROM rink map word (plain ice). Keeps every other register.
+    a.label('topsrc')
+    a.movem_push(0x0E, 0x02)               # d1-d3/a1
+    a.move('w', CNT, 'd1')
+    a.subq('w', 1, 'd1')
+    a.br('bmi', 'ts_none')
+    a.move('w', 'd1', 'd2')
+    a.mulu('#%d' % ES, 'd2')
+    a.lea(ENT, 'a1')
+    a.raw(W(0xD3C2))                       # adda.l d2,a1 (newest entry)
+    a.label('ts_lp')
+    a.move('w', '(a1)', 'd2')
+    a.br('bmi', 'ts_nx')                   # hidden
+    a.move('w', 'd0', 'd3')
+    a.sub('w', 'd2', 'd3')                 # cell - top-left: 0/1 = top row, 64/65 = bottom row
+    a.cmpi('w', 1, 'd3')
+    a.br('bls', 'ts_k')
+    a.subi('w', 64, 'd3')
+    a.cmpi('w', 1, 'd3')
+    a.br('bhi', 'ts_nx')
+    a.addq('w', 2, 'd3')
+    a.label('ts_k')
+    a.raw(_btst_dyn('d3', 3, 'a1'))        # btst d3,3(a1): is that cell part of the splat?
+    a.br('beq', 'ts_nx')
+    a.moveq(0, 'd2')
+    a.move('b', '$2(a1)', 'd2')
+    a.lsl_w(3, 'd2')
+    a.add('w', 'd3', 'd3')
+    a.add('w', 'd3', 'd2')
+    a.lea(WT, 'a0')
+    a.raw(W(0xD0C2))                       # adda.w d2,a0
+    a.br('bra', 'ts_out')
+    a.label('ts_nx')
+    a.raw(W(0x5D89))                       # subq.l #6,a1
+    a.dbra('d1', 'ts_lp')
+    a.label('ts_none')
+    a.lea(HK_MAP, 'a0')
+    a.move('w', 'd0', 'd2')
+    a.add('w', 'd2', 'd2')
+    a.raw(W(0xD0C2))                       # adda.w d2,a0
+    a.label('ts_out')
+    a.movem_pop(0x0E, 0x02)
     a.rts()
 
     # ---- death hook (jmp from $8AC4; a5 = player)
@@ -236,6 +350,7 @@ def hk_code(org, ram, t0, tbl=None):
     a.br('bne', 'd_out')
     a.cmpi('l', HK_MAP, HK_PB + 0xC)
     a.br('bne', 'd_out')
+    a.addq('b', 1, NDEATH)
     a.raw(W(0x206D) + W(0x36))            # movea.l $36(a5),a0
     a.moveq(0, 'd0')
     a.move('b', '$7(a0)', 'd0')
@@ -254,62 +369,63 @@ def hk_code(org, ram, t0, tbl=None):
     a.cmpi('w', 0x7FFF, 'd4')
     a.br('beq', 'd_out')
     a.move('w', '(a2)+', 'd5')             # dy
-    a.move('w', '(a2)+', 'd6')             # first tile of the 2x2 set
+    a.move('w', '(a2)+', 'd3')             # style
     a.raw(W(0xD84B))                       # add.w a3,d4
     a.raw(W(0xDA4C))                       # add.w a4,d5
-    a.asr_w(3, 'd4')
-    a.asr_w(3, 'd5')
-    a.moveq(0, 'd7')
-    a.label('d_lp')
-    a.move('w', 'd7', 'd0')
-    a.andi('w', 1, 'd0')
-    a.move('w', 'd4', 'd2')
-    a.add('w', 'd0', 'd2')                 # cx
-    a.move('w', 'd7', 'd0')
-    a.lsr_w(1, 'd0')
-    a.move('w', 'd5', 'd3')
-    a.add('w', 'd0', 'd3')                 # cy
-    a.cmpi('w', 64, 'd2')
-    a.br('bcc', 'd_nx')
-    a.cmpi('w', 113, 'd3')
-    a.br('bcc', 'd_nx')
-    a.move('w', 'd3', 'd0')
-    a.lsl_w(6, 'd0')
-    a.add('w', 'd2', 'd0')                 # cell index
+    a.asr_w(3, 'd4')                       # cx of the top-left cell
+    a.asr_w(3, 'd5')                       # cy
+    a.tst('w', 'd4')
+    a.br('bmi', 'd_sp')
+    a.tst('w', 'd5')
+    a.br('bmi', 'd_sp')
+    a.moveq(0, 'd6')                       # cell mask: inside the map and plain ice
     a.lea(HK_MAP, 'a0')
-    a.move('w', 'd0', 'd1')
-    a.add('w', 'd1', 'd1')
-    a.cmpi('w', HK_ICE, '0(a0,d1.w)')
-    a.br('bne', 'd_nx')
-    a.move('w', 'd6', 'd1')
-    a.add('w', 'd7', 'd1')
-    a.raw(W(0x0041) + W(0x2000))           # ori.w #$2000,d1 (palette 1, like the ice)
-    a.br('bsr', 'addcell')
-    a.cmpa('l', '#0', 'a0')
-    a.br('beq', 'd_nx')
-    a.move('w', 'd3', 'd1')                # live window? (cy - pos.y) unsigned < 32
-    a.sub('w', HK_PB + 0x12, 'd1')
-    a.cmpi('w', 32, 'd1')
-    a.br('bcc', 'd_nx')
-    a.move('w', 'd3', 'd1')
-    a.andi('w', 31, 'd1')
-    a.lsl_w(6, 'd1')
-    a.add('w', 'd2', 'd1')
-    a.add('w', 'd1', 'd1')
-    a.add('w', HK_PB, 'd1')                # + plane VRAM base
-    a.addq('l', 2, 'a0')
-    a.moveq(2, 'd0')
-    a.jsr(HK_DMA)
-    a.label('d_nx')
-    a.addq('w', 1, 'd7')
-    a.cmpi('w', 4, 'd7')
-    a.br('blt', 'd_lp')
+    for k in range(4):
+        sk = 'd_m%d' % k
+        a.move('w', 'd4', 'd0')
+        if k & 1: a.addq('w', 1, 'd0')
+        a.cmpi('w', 64, 'd0')
+        a.br('bcc', sk)
+        a.move('w', 'd5', 'd1')
+        if k >> 1: a.addq('w', 1, 'd1')
+        a.cmpi('w', 113, 'd1')
+        a.br('bcc', sk)
+        a.lsl_w(6, 'd1')
+        a.add('w', 'd0', 'd1')
+        a.add('w', 'd1', 'd1')
+        a.cmpi('w', HK_ICE, '0(a0,d1.w)')
+        a.br('bne', sk)
+        a.bset(k, 'd6')
+        a.label(sk)
+    a.tst('b', 'd6')
+    a.br('beq', 'd_sp')
+    a.move('w', CNT, 'd0')                 # append (the list stops growing when full)
+    a.cmpi('w', HK_N, 'd0')
+    a.br('bcc', 'd_out')
+    a.addq('w', 1, CNT)
+    a.mulu('#%d' % ES, 'd0')
+    a.movea_w('d0', 'a1')                  # (offset < 32 KiB)
+    a.raw(W(0xD3FC) + L(ENT))              # adda.l #ENT,a1
+    a.move('w', 'd5', 'd0')
+    a.lsl_w(6, 'd0')
+    a.add('w', 'd4', 'd0')
+    a.move('w', 'd0', '(a1)')
+    a.move('b', 'd3', '$2(a1)')
+    a.move('b', 'd6', '$3(a1)')
+    a.move('w', BASE, 'd0')                # death frame = BASE + frames held + 1 (the one being recorded)
+    a.add('w', HK_FRAMES, 'd0')
+    a.addq('w', 1, 'd0')
+    a.move('w', 'd0', '$4(a1)')
+    a.move('l', 'a2', '-(a7)')
+    a.raw(W(0x2449))                       # movea.l a1,a2
+    a.br('bsr', 'qown')
+    a.raw(W(0x245F))                       # movea.l (a7)+,a2
     a.br('bra', 'd_sp')
     a.label('d_out')
     a.movem_pop(0xFF, 0x1F)
     a.rts()
 
-    # ---- draw callback wrapper
+    # ---- draw callback wrapper: original draw first, then the stain cells inside the drawn rectangle
     a.label('wrap')
     a.movem_push(0xFF, 0x7F)
     a.jsr(HK_DRAW)
@@ -330,28 +446,50 @@ def hk_code(org, ram, t0, tbl=None):
     a.swap('d5')                           # x0
     a.move('l', 'd4', 'd6')
     a.swap('d6')                           # w ; d4.w = h
+    a.move('w', 'd3', 'd0')                # a4 = (y0 - 1) * 64, a6 = (h + 1) * 64: an entry whose rows cy, cy+1
+    a.subq('w', 1, 'd0')                   # miss the rectangle fails one unsigned compare (hidden ones too)
+    a.lsl_w(6, 'd0')
+    a.movea_w('d0', 'a4')
+    a.move('w', 'd4', 'd0')
+    a.addq('w', 1, 'd0')
+    a.lsl_w(6, 'd0')
+    a.movea_w('d0', 'a6')
     a.label('w_lp')
     a.move('w', '(a2)', 'd0')
-    a.br('bmi', 'w_nx')                    # hidden (replay before its death)
-    a.move('w', 'd0', 'd1')
-    a.andi('w', 63, 'd0')                  # cx
-    a.lsr_w(6, 'd1')                       # cy
-    a.move('w', 'd0', 'd2')
-    a.sub('w', 'd5', 'd2')
-    a.cmp('w', 'd6', 'd2')
+    a.raw(W(0x904C))                       # sub.w a4,d0
+    a.raw(W(0xB04E))                       # cmp.w a6,d0
     a.br('bcc', 'w_nx')
-    a.move('w', 'd1', 'd2')
-    a.sub('w', 'a3', 'd2')
-    a.cmp('w', 'd4', 'd2')
-    a.br('bcc', 'w_nx')
-    a.andi('w', 31, 'd1')
-    a.lsl_w(6, 'd1')
-    a.add('w', 'd0', 'd1')
-    a.add('w', 'd1', 'd1')
-    a.add('w', '(a5)', 'd1')
-    a.lea('$2(a2)', 'a0')
-    a.moveq(2, 'd0')
-    a.jsr(HK_DMA)
+    for k in range(4):
+        sk = 'w_s%d' % k
+        a.btst(k, '$3(a2)')
+        a.br('beq', sk)
+        a.move('w', '(a2)', 'd0')
+        off = (k & 1) + (k >> 1) * 64
+        if off: a.addi('w', off, 'd0')
+        a.move('w', 'd0', 'd1')
+        a.andi('w', 63, 'd0')              # cx
+        a.lsr_w(6, 'd1')                   # cy
+        a.move('w', 'd0', 'd2')
+        a.sub('w', 'd5', 'd2')
+        a.cmp('w', 'd6', 'd2')
+        a.br('bcc', sk)
+        a.move('w', 'd1', 'd2')
+        a.raw(W(0x944B))                   # sub.w a3,d2
+        a.cmp('w', 'd4', 'd2')
+        a.br('bcc', sk)
+        a.andi('w', 31, 'd1')
+        a.lsl_w(6, 'd1')
+        a.add('w', 'd0', 'd1')
+        a.add('w', 'd1', 'd1')
+        a.add('w', '(a5)', 'd1')
+        a.moveq(0, 'd0')
+        a.move('b', '$2(a2)', 'd0')
+        a.lsl_w(3, 'd0')
+        a.lea(WT + 2 * k, 'a0')
+        a.raw(W(0xD0C0))                   # adda.w d0,a0
+        a.moveq(2, 'd0')
+        a.jsr(HK_DMA)
+        a.label(sk)
     a.label('w_nx')
     a.addq('l', ES, 'a2')
     a.dbra('d7', 'w_lp')
@@ -359,37 +497,13 @@ def hk_code(org, ram, t0, tbl=None):
     a.movem_pop(0xFF, 0x7F)
     a.rts()
 
-    # ---- queue one cell: a2 = entry, a0 = source word; skipped unless the rink is shown and the row is live
-    a.label('qcell')
-    a.tst('w', HK_ALTVIEW)
-    a.br('bne', 'q_out')
-    a.cmpi('l', HK_MAP, HK_PB + 0xC)
-    a.br('bne', 'q_out')
-    a.move('w', '(a2)', 'd0')
-    a.andi('w', 0x1FFF, 'd0')
-    a.move('w', 'd0', 'd1')
-    a.andi('w', 63, 'd0')                  # cx
-    a.lsr_w(6, 'd1')                       # cy
-    a.move('w', 'd1', 'd2')
-    a.sub('w', HK_PB + 0x12, 'd2')
-    a.cmpi('w', 32, 'd2')
-    a.br('bcc', 'q_out')
-    a.andi('w', 31, 'd1')
-    a.lsl_w(6, 'd1')
-    a.add('w', 'd0', 'd1')
-    a.add('w', 'd1', 'd1')
-    a.add('w', HK_PB, 'd1')
-    a.moveq(2, 'd0')
-    a.jsr(HK_DMA)
-    a.label('q_out')
-    a.rts()
-
     # ---- replay frame hook (jsr from $9F86 in $9F82, a5 = $C2BE, a6 = replay frame):
-    # stains from deaths later than the replayed frame are hidden, the rest shown; then the original read
+    # splats from deaths later than the replayed frame are hidden, the rest shown; then the original read
     a.label('rf')
     a.movem_push(0xFF, 0x7F)
     a.cmpi('w', 7, HK_STATE)
     a.br('bne', 'rf_out')
+    a.br('bsr', 'chkper')
     a.move('w', CNT, 'd7')
     a.br('beq', 'rf_out')
     a.move('l', '$40(a7)', 'd1')           # who called $9F82
@@ -431,20 +545,14 @@ def hk_code(org, ram, t0, tbl=None):
     a.tst('w', '(a2)')                     # due: shown already?
     a.br('bpl', 'rf_nx')
     a.andi('w', 0x1FFF, '(a2)')
-    a.lea('$2(a2)', 'a0')
-    a.br('bsr', 'qcell')
+    a.br('bsr', 'qown')
     a.br('bra', 'rf_nx')
     a.label('rf_hide')
     a.tst('w', '(a2)')
     a.br('bmi', 'rf_nx')
     a.raw(W(0x0052) + W(0x8000))           # ori.w #$8000,(a2)
     a.move('b', '#1', ANYHID)
-    a.move('w', '(a2)', 'd0')
-    a.andi('w', 0x1FFF, 'd0')
-    a.add('w', 'd0', 'd0')
-    a.lea(HK_MAP, 'a0')
-    a.raw(W(0xD0C0))                       # adda.w d0,a0 (ROM map word = plain ice)
-    a.br('bsr', 'qcell')
+    a.br('bsr', 'qtop')                    # what was under it (an older splat or the ice)
     a.label('rf_nx')
     a.addq('l', ES, 'a2')
     a.dbra('d7', 'rf_lp')
@@ -452,7 +560,7 @@ def hk_code(org, ram, t0, tbl=None):
     a.movem_pop(0xFF, 0x7F)
     a.jmp(0x14548)
 
-    # ---- replay exit (jsr from $9F5E): replaced code, then show every hidden stain again
+    # ---- replay exit (jsr from $9F5E): replaced code, then show every hidden splat again (oldest first)
     a.label('rx')
     a.lea(0xFFFFC2BE, 'a5')
     a.move('w', '-$6(a6)', '$c(a5)')
@@ -460,6 +568,7 @@ def hk_code(org, ram, t0, tbl=None):
     a.br('beq', 'rx_ret')
     a.clr('b', ANYHID)
     a.movem_push(0xFF, 0x7F)
+    a.br('bsr', 'chkper')
     a.move('w', CNT, 'd7')
     a.br('beq', 'rx_out')
     a.subq('w', 1, 'd7')
@@ -468,8 +577,7 @@ def hk_code(org, ram, t0, tbl=None):
     a.tst('w', '(a2)')
     a.br('bpl', 'rx_nx')
     a.andi('w', 0x1FFF, '(a2)')
-    a.lea('$2(a2)', 'a0')
-    a.br('bsr', 'qcell')
+    a.br('bsr', 'qown')
     a.label('rx_nx')
     a.addq('l', ES, 'a2')
     a.dbra('d7', 'rx_lp')
@@ -494,30 +602,28 @@ def hk_code(org, ram, t0, tbl=None):
     a.clr('w', 0xFFFFC2D2)
     a.rts()
 
-    # ---- pick: d0 = species -> a2 = splat list (flesh alternates between two layouts)
+    # ---- pick: d0 = species -> a2 = splat list (each kind alternates two layouts by the death count)
     a.label('pick')
-    T = tbl or {}
-    a.cmpi('w', 2, 'd0')
-    a.br('bne', 'pk1')
-    a.lea(T.get('t_robo', 0), 'a2')
-    a.rts()
-    a.label('pk1')
-    a.cmpi('w', 1, 'd0')
-    a.br('bne', 'pk2')
-    a.lea(T.get('t_skel', 0), 'a2')
-    a.rts()
-    a.label('pk2')
-    a.lea(T.get('t_flsa', 0), 'a2')
-    a.btst(2, CNT + 1)                     # every other flesh death (by list size) uses layout B
-    a.br('beq', 'pk3')
-    a.lea(T.get('t_flsb', 0), 'a2')
-    a.label('pk3')
-    a.rts()
+    for sp, la, lb in ((2, 'robo', 'robb'), (1, 'skla', 'sklb'), (None, 'flsa', 'flsb')):
+        nx = 'pk_%s' % la
+        if sp is not None:
+            a.cmpi('w', sp, 'd0')
+            a.br('bne', nx)
+        a.lea(T.get('t_' + la, 0), 'a2')
+        a.btst(0, NDEATH)
+        a.br('beq', nx + '_r')
+        a.lea(T.get('t_' + lb, 0), 'a2')
+        a.label(nx + '_r')
+        a.rts()
+        if sp is not None:
+            a.label(nx)
     for name, rows in SPLATS.items():
         a.label('t_' + name)
         for dx, dy, st in rows:
-            a.raw(W(dx) + W(dy) + W(t0 + 4 * SETS.index(st)))
+            a.raw(W(dx) + W(dy) + W(st))
         a.raw(W(0x7FFF))
+    a.label('words')
+    a.raw(hk_words(t0))
     return a
 
 
@@ -541,12 +647,17 @@ def apply_hockey(orig, b, base=0x320000, ram=0xFFFFF400):
     assert len(art) == 16 * 32
     pat_at = base
     b[pat_at:pat_at + len(pats) + len(art)] = pats + art
-    code_at = (pat_at + len(pats) + len(art) + 0xF) & ~0xF
+    # v1.0 had its plane B draw callback ('wrap') at $327F3A and the game keeps that pointer in RAM ($FFB0AE/$FFB0C6):
+    # a save state made on v1.0 (all the qa/states Hockey states) would jump into the middle of the new code. Keep a
+    # JMP to the new wrap at that exact address and start the code after it.
+    assert pat_at + len(pats) + len(art) <= HK_V10_WRAP
+    code_at = HK_V10_WRAP + 6
     a = hk_code(code_at, ram, t0)
     a.bytes()
     a = hk_code(code_at, ram, t0, a.labels)    # second pass: splat table addresses known
     code = a.bytes()
     b[code_at:code_at + len(code)] = code
+    b[HK_V10_WRAP:HK_V10_WRAP + 6] = W(0x4EF9) + L(a.labels['wrap'])
     end = code_at + len(code)
     assert end <= end_lim
     lst = listing(code[:a.labels['t_flsa'] - code_at], code_at)
@@ -576,43 +687,88 @@ FB_T0 = 0x7D4                # VRAM tiles $7D4-$7DB ($FA80-$FB7F, just past the 
                              # non-zero and never referenced by plane A/B/window/sprites (qa/stains/fb_vramfree.py, power-on
                              # menus + 4 fields x 12000 frames). The first choice $688 (window nametable $D000) is NOT free:
                              # the game opens a top window (reg $12 = 9 or 17 rows) in some camera modes.
-FB_NT = 8                    # 2 tiles per kind (top half of the 16x16 art); the bottom row is the top row turned 180 degrees
+FB_NT = 8                    # 2 tiles per blood/oil kind (top half of the 16x16 art; the bottom row is the top row turned
+                             # 180 degrees) + the bone top half
+FB_T1 = 0x7E0                # VRAM tiles $7E0-$7E1 ($FC00-$FC3F): the bone bottom half (skull). Same measurement as $7D4
+FB_NT1 = 2                   # (qa/stains/vfree2.log: free run $7E0 x 6, never non-zero, never referenced); not the
+                             # hscroll table (reg 13 = 0 -> $0000) nor the sprite table (reg 5 $7C -> $F800-$FA7F)
 
 
 def fb_art():
-    return b''.join(tiles16(ART[s], FB_PAL)[:64] for s in SETS)
+    """block 0 (8 tiles at FB_T0): blood_a, blood_b, oil top halves, bone TL/TR; block 1 (FB_T1): bone BL/BR"""
+    a0 = b''.join(tiles16(ART[s], FB_PAL)[:64] for s in SETS)
+    a1 = tiles16(ART['bone'], FB_PAL)[64:128]
+    return a0, a1
+
+
+def fb_tile(s, q):
+    if s < 3: return FB_T0 + 2 * s + q
+    return (FB_T0 + 6 + q) if q < 2 else (FB_T1 + q - 2)
+
+
+def fb_styles():
+    """per kind: 4 x (set, quadrant, flip). 0-2 blood_a/blood_b/oil (bottom row = top row turned 180 degrees, as in
+    v1.0), 3-6 bone styles"""
+    out = [[(s, 0, 0), (s, 1, 0), (s, 1, 3), (s, 0, 3)] for s in range(3)]
+    for st in BONE_STYLES:
+        out.append([(3, q, f) for q, f in st])
+    return out
 
 
 def fb_word(kind, k):
-    """plane-A word of cell k (0 TL, 1 TR, 2 BL, 3 BR) of a splat of this kind"""
-    return 0xC000 | (0x1800 if k >= 2 else 0) | (FB_T0 + kind * 2 + (((k + 1) >> 1) & 1))
+    """plane-A word of cell k (0 TL, 1 TR, 2 BL, 3 BR) of a splat of this kind (high priority, palette line 2)"""
+    s, q, f = fb_styles()[kind][k]
+    return 0xC000 | (f << 11) | fb_tile(s, q)
+
+
+FB_NKIND = 7
 FB_BUF, FB_BLANK = 0xFFFF7EF8, 0x780
 FB_DEATH_SITE = 0xC95D8      # clr.w d3; move.b $37(a2),d3 (right after the kill routine sets state 17, a2 = actor)
 FB_PASS_SITE = 0xC5062       # moveq #1,d0; move.b d0,$E6BC.w (full redraw $C4F88, after rows/columns are built)
+FB_OVL_SITE = 0xDBF34        # jsr $C4F88 at the start of $DBF26, which draws the in-field speech screen (coach, referee, player
+                             # intro: bubble $DBDC4, portrait, sprite caption) right after this field redraw; the text takes
+                             # several frames, so the stains go off here, before the bubble is drawn
 FB_FOLLOW_SITE = 0xC6F94     # addq.l #8,a7; movem.l (a7)+,d3-d4/a2-a4 (end of the per-frame camera follow $C6EBE)
 FB_PSTART_SITE = 0x1248      # move.l #$FFFF1504,$E6BE (replay recorder start = every play)
 FB_STEP_SITE = 0x138C        # addq.b #1,$E6C2 (one replay step recorded)
 FB_RSTEP_SITE = 0x13BA       # move.b 81(a7),d3; move.w 82(a7),d7 (replay applies step d3)
 FB_REXIT_SITE = 0x1A52       # lea $128(a7),a7; movem.l (a7)+,d3-d7/a2-a5 (the replay's only exit)
-FB_N = 33                    # splats kept (6 bytes: x cell, y cell, art set, play number, step number)
+FB_N = 128                   # splats kept per half (6 bytes: x cell, y cell, kind, play number, step number); 128 divides
+                             # the byte write index, so a full list overwrites exactly the oldest
+FB_RAM = 0xFFFF0000          # header 12 bytes + 128 x 6 + pass signature 21 bytes + force byte = $FF0000-$FF0321, inside $FF0000-$FF0A79
+FB_MAGIC = 0xB0E5
+FB_OVL_ROWS = (6, 7)         # overlay test (pcore): screen rows / columns of the coach bubble, tools/pol2_ovltest.py
+FB_OVL_COLS = tuple(range(6, 31, 4))
+FB_OVL_NEED = 4
+FB_PASSES = 2                # passes run after any change of what the pass depends on (then skipped until the next change)
 FB_QUARTER = 0xFFFFE30C
-FB_SPLAT = {0: (-8, -12), 1: (-8, -10), 2: (-8, -12)}   # 16x16 top-left from the actor position, by art kind
 
 
-def fb_code(org, ram, art_at):
-    CNT, KEY, PLAY, INRP, ABS, CUR, WR, ENT = ram, ram + 2, ram + 4, ram + 5, ram + 6, ram + 8, ram + 9, ram + 12
+def fb_code(org, ram, art_at, tbl=None, prof=None):
+    CNT, KEY, PLAY, INRP, ABS, CUR, WR, MAG, ENT = ram, ram + 2, ram + 4, ram + 5, ram + 6, ram + 8, ram + 9, ram + 10, ram + 12
+    SIG = ENT + 6 * FB_N                   # last pass inputs: X0 Y0 col row step CNT WR PLAY INRP OVL (10 words), then countdown
+    CDN = SIG + 20
+    FORCE = CDN + 1                        # set by the speech-screen hook: next pass treats the overlay as up
+    T = tbl or {}
+    WT = T.get('words', 0)
     a = A(org)
 
-    # ---- fkey: empty the list when the half or the field changes
+    # ---- fkey: empty the list when the half or the field changes (or the header is not ours: power-on RAM)
     a.label('fkey')
     a.moveq(0, 'd0')
     a.move('b', FB_QUARTER, 'd0')
     a.lsr_w(1, 'd0')
     a.add('w', 0xFFFFE696, 'd0')           # low word of the field map pointer
     a.addq('w', 1, 'd0')
+    a.cmpi('w', FB_MAGIC, MAG)
+    a.br('bne', 'fk_new')
+    a.cmpi('w', FB_N, CNT)
+    a.br('bhi', 'fk_new')
     a.cmp('w', KEY, 'd0')
     a.br('beq', 'fk_ok')
+    a.label('fk_new')
     a.move('w', 'd0', KEY)
+    a.move('w', '#%d' % FB_MAGIC, MAG)
     a.clr('w', CNT)
     a.clr('b', WR)
     a.label('fk_ok')
@@ -624,9 +780,12 @@ def fb_code(org, ram, art_at):
     a.move('b', '$37(a2)', 'd3')
     a.movem_push(0xFF, 0x7F)
     a.br('bsr', 'fkey')
-    a.moveq(0, 'd1')                       # art: group 1 skeleton -> bone, 3 robot -> oil, else blood a/b
+    a.moveq(0, 'd1')                       # kind: group 1 skeleton -> bone (4 styles), 3 robot -> oil, else blood a/b
     a.move('b', '$37(a2)', 'd1')
-    a.moveq(3, 'd2')
+    a.moveq(0, 'd2')
+    a.add('b', WR, 'd2')
+    a.andi('w', 3, 'd2')
+    a.addq('w', 3, 'd2')                   # 3 + (write index & 3)
     a.cmpi('b', 1, 'd1')
     a.br('beq', 'de_k')
     a.moveq(2, 'd2')
@@ -694,30 +853,35 @@ def fb_code(org, ram, art_at):
     a.move('l', '(a7)+', 'd1')
     a.rts()
 
-    # ---- fart: stain art present in VRAM? (first long of each 2x2 set), else upload all 16 tiles
+    # ---- fart: stain art present in VRAM? (first long of every tile of both blocks), else upload both blocks
+    def vcmd(addr, write):
+        return (0x40000000 if write else 0) | ((addr & 0x3FFF) << 16) | (addr >> 14)
+    blocks = ((FB_T0 * 32, FB_NT, art_at), (FB_T1 * 32, FB_NT1, art_at + 32 * FB_NT))
     a.label('fart')
     a.raw(W(0x40E7))
     a.raw(W(0x007C) + W(0x0700))
-    a.lea(art_at, 'a0')
-    a.move('l', '#%d' % (((FB_T0 * 32) & 0x3FFF) << 16 | ((FB_T0 * 32) >> 14)), 'd1')   # VRAM read command
-    a.moveq(FB_NT - 1, 'd2')
-    a.label('fa_lp')
-    a.move('l', 'd1', 0xC00004)
-    a.move('l', 0xC00000, 'd0')
-    a.cmp('l', '(a0)', 'd0')
-    a.br('bne', 'fa_up')
-    a.raw(W(0xD1FC) + L(32))               # adda.l #32,a0 (first long of every tile)
-    a.addi('l', 32 << 16, 'd1')
-    a.dbra('d2', 'fa_lp')
+    for i, (va, nt, src) in enumerate(blocks):
+        a.lea(src, 'a0')
+        a.move('l', '#%d' % vcmd(va, False), 'd1')   # VRAM read command
+        a.moveq(nt - 1, 'd2')
+        a.label('fa_lp%d' % i)
+        a.move('l', 'd1', 0xC00004)
+        a.move('l', 0xC00000, 'd0')
+        a.cmp('l', '(a0)', 'd0')
+        a.br('bne', 'fa_up')
+        a.raw(W(0xD1FC) + L(32))           # adda.l #32,a0 (first long of every tile)
+        a.addi('l', 32 << 16, 'd1')
+        a.dbra('d2', 'fa_lp%d' % i)
     a.br('bra', 'fa_ret')
     a.label('fa_up')
     a.move('w', '#$8F02', 0xC00004)
-    a.move('l', '#%d' % (0x40000000 | ((FB_T0 * 32) & 0x3FFF) << 16 | ((FB_T0 * 32) >> 14)), 0xC00004)
-    a.lea(art_at, 'a0')
-    a.move('w', '#%d' % (FB_NT * 16 - 1), 'd2')
-    a.label('fa_wl')
-    a.move('w', '(a0)+', 0xC00000)
-    a.dbra('d2', 'fa_wl')
+    for i, (va, nt, src) in enumerate(blocks):
+        a.move('l', '#%d' % vcmd(va, True), 0xC00004)
+        a.lea(src, 'a0')
+        a.move('w', '#%d' % (nt * 16 - 1), 'd2')
+        a.label('fa_wl%d' % i)
+        a.move('w', '(a0)+', 0xC00000)
+        a.dbra('d2', 'fa_wl%d' % i)
     a.label('fa_ret')
     a.raw(W(0x46DF))
     a.rts()
@@ -725,11 +889,16 @@ def fb_code(org, ram, art_at):
     # ---- per-frame pass (jsr from $C5062): draw due stains into blank plane-A cells of the visible field,
     # take back stains a replay has not reached yet; then the replaced code
     a.label('pass')
+    a.move('b', '#%d' % FB_PASSES, CDN)    # full redraw: always run the next passes
     a.br('bsr', 'pcore')
     a.moveq(1, 'd0')
     a.move('b', 'd0', 0xFFFFE6BC)
     a.rts()
     # ---- end of the per-frame camera follow $C6EBE (jmp from $C6F94): replaced code, pass, rts
+    a.label('ovh')                         # start of the speech-screen draw $DBF26: the field redraw it calls runs the
+    a.move('b', '#1', FORCE)               # pass ($C5062) with the overlay forced on, so no stain is drawn back; the
+    a.raw(W(0x4EF9) + L(0xC4F88))          # pass keeps them off while the bubble is up (OVL), the game holds this screen
+                                           # without the camera follow in player intros. jmp: returns to $DBF3A
     a.label('fend')
     a.addq('l', 8, 'a7')
     a.raw(W(0x4CDF) + W(0x1C18))           # movem.l (a7)+,d3-d4/a2-a4
@@ -737,6 +906,11 @@ def fb_code(org, ram, art_at):
     a.rts()
     a.label('pcore')
     a.movem_push(0xFF, 0x7F)
+    if prof:                               # QA-only timing (tools/pol_fb_prof.py): V counter + vblank count at entry
+        a.moveq(0, 'd0')
+        a.move('b', 0xC00008, 'd0')
+        a.move('w', 'd0', prof)
+        a.move('w', 0xFFFFF4E6, prof + 2)
     a.br('bsr', 'fkey')
     a.move('w', CNT, 'd7')
     a.br('beq', 'p_out')
@@ -762,9 +936,98 @@ def fb_code(org, ram, art_at):
     a.move('w', ABS, 'd4')
     a.sub('w', 'd0', 'd4')
     a.label('p_go')
+    # in-field overlay up (coach / referee speech bubble and portrait, score panels): the game draws them into plane A
+    # as high-priority cells in palettes 1-3 at the top of the screen, with sprite captions under them. Sample the
+    # plane-A RAM copy at screen rows FB_OVL_ROWS x cols FB_OVL_COLS; with FB_OVL_NEED such cells every stain on screen
+    # is taken off (hide path) until they are gone, then the pass draws them again (OVL is part of the signature).
+    a.moveq(0, 'd2')
+    for sr in FB_OVL_ROWS:
+        for sc in FB_OVL_COLS:
+            lb = 'ov_%d_%d' % (sr, sc)
+            a.move('w', 'd6', 'd1')
+            a.addi('w', sr, 'd1')
+            a.andi('w', 31, 'd1')
+            a.lsl_w(7, 'd1')
+            a.move('w', 'd5', 'd0')
+            a.addi('w', sc, 'd0')
+            a.andi('w', 63, 'd0')
+            a.add('w', 'd0', 'd0')
+            a.add('w', 'd0', 'd1')
+            a.lea(FB_BUF, 'a0')
+            a.raw(W(0xD0C1))               # adda.w d1,a0
+            a.move('w', '(a0)', 'd0')
+            a.br('bpl', lb)                # low priority: field
+            a.move('w', 'd0', 'd1')
+            a.andi('w', 0x6000, 'd1')
+            a.br('beq', lb)                # palette 0: field art (yard numbers, pits)
+            a.andi('w', 0x7FF, 'd0')
+            a.cmpi('w', FB_T0, 'd0')
+            a.br('bcs', lb + 'y')
+            a.cmpi('w', FB_T0 + FB_NT, 'd0')
+            a.br('bcs', lb)                # a stain
+            a.cmpi('w', FB_T1, 'd0')
+            a.br('bcs', lb + 'y')
+            a.cmpi('w', FB_T1 + FB_NT1, 'd0')
+            a.br('bcs', lb)
+            a.label(lb + 'y')
+            a.addq('w', 1, 'd2')
+            a.label(lb)
+    a.moveq(0, 'd0')
+    a.cmpi('w', FB_OVL_NEED, 'd2')
+    a.br('bcs', 'ov_no')
+    a.moveq(1, 'd0')
+    a.label('ov_no')
+    a.tst('b', FORCE)
+    a.br('beq', 'ov_nf')
+    a.moveq(1, 'd0')
+    a.clr('b', FORCE)
+    a.label('ov_nf')
+    a.movea_w('d0', 'a1')                  # a1 = overlay flag until the walk (signature below)
+    # skip the walk when nothing it depends on changed (camera cell, buffer origin, replay step, list) for the last
+    # FB_PASSES passes: the game's row/column builders only write plane A when the camera cell changes (they can run
+    # after this pass in the same update, hence a few passes per change), and a full redraw forces a run ($C5062)
+    a.lea(SIG, 'a0')
+    a.moveq(0, 'd1')                       # d1 = 1 when anything differs
+    for n_, src in enumerate(('a3', 'a4', 'd5', 'd6', 'd4', CNT, WR, PLAY, INRP, 'a1')):
+        if src == CNT:
+            a.move('w', src, 'd0')
+        elif isinstance(src, int):
+            a.moveq(0, 'd0')
+            a.move('b', src, 'd0')
+        else:
+            a.move('w', src, 'd0')
+        a.cmp('w', '(a0)', 'd0')
+        a.br('beq', 'sg_%d' % n_)
+        a.move('w', 'd0', '(a0)')
+        a.moveq(1, 'd1')
+        a.label('sg_%d' % n_)
+        a.addq('l', 2, 'a0')
+    a.tst('w', 'd1')
+    a.br('beq', 'sg_same')
+    a.move('b', '#%d' % FB_PASSES, CDN)
+    a.label('sg_same')
+    a.tst('b', CDN)
+    a.br('beq', 'p_out')
+    a.subq('b', 1, CDN)
     a.subq('w', 1, 'd7')
     a.lea(ENT, 'a2')
     a.label('p_lp')
+    a.moveq(0, 'd1')                       # whole splat off the maintained window: next (rows first, the rarer hit)
+    a.move('b', '$1(a2)', 'd1')
+    a.raw(W(0x924C))                       # sub.w a4,d1 -> dy
+    a.move('w', 'd1', 'd0')
+    a.addq('w', 2, 'd0')
+    a.cmpi('w', 32, 'd0')                  # dy in -2..29
+    a.br('bcc', 'p_ne')
+    a.moveq(0, 'd0')
+    a.move('b', '(a2)', 'd0')
+    a.raw(W(0x904B))                       # sub.w a3,d0 -> dx
+    a.move('w', 'd0', 'd2')
+    a.addq('w', 1, 'd2')
+    a.cmpi('w', 42, 'd2')                  # dx in -1..40
+    a.br('bcc', 'p_ne')
+    a.movea_w('d0', 'a5')                  # a5 = dx, a6 = dy
+    a.movea_w('d1', 'a6')
     a.moveq(1, 'd3')                       # shown?
     a.move('b', '$3(a2)', 'd0')
     a.cmp('b', PLAY, 'd0')                 # an earlier play: always
@@ -773,87 +1036,86 @@ def fb_code(org, ram, art_at):
     a.br('bge', 'p_vis')
     a.moveq(0, 'd3')
     a.label('p_vis')
-    a.moveq(0, 'd0')                       # whole splat off the maintained window: next
-    a.move('b', '(a2)', 'd0')
-    a.raw(W(0x904B))                       # sub.w a3,d0
-    a.addq('w', 1, 'd0')
-    a.cmpi('w', 42, 'd0')                  # x - X0 in -1..40
-    a.br('bcc', 'p_ne')
-    a.moveq(0, 'd0')
-    a.move('b', '$1(a2)', 'd0')
-    a.raw(W(0x904C))                       # sub.w a4,d0
-    a.addq('w', 2, 'd0')
-    a.cmpi('w', 32, 'd0')                  # y - Y0 in -2..29
-    a.br('bcc', 'p_ne')
-    a.moveq(0, 'd2')
-    a.label('p_k')
-    a.moveq(0, 'd0')
-    a.move('b', '(a2)', 'd0')
-    a.move('w', 'd2', 'd1')
-    a.andi('w', 1, 'd1')
-    a.add('w', 'd1', 'd0')
-    a.raw(W(0x904B))                       # sub.w a3,d0
-    a.cmpi('w', 41, 'd0')
-    a.br('bcc', 'p_nk')
-    a.moveq(0, 'd1')
-    a.move('b', '$1(a2)', 'd1')
-    a.btst(1, 'd2')                        # + k>>1
-    a.br('beq', 'p_k1')
-    a.addq('w', 1, 'd1')
-    a.label('p_k1')
-    a.raw(W(0x924C))                       # sub.w a4,d1
-    a.addq('w', 1, 'd1')
-    a.cmpi('w', 31, 'd1')                  # rows Y0-1 .. Y0+29
-    a.br('bcc', 'p_nk')
-    a.subq('w', 1, 'd1')
-    a.add('w', 'd6', 'd1')
-    a.andi('w', 31, 'd1')
-    a.lsl_w(6, 'd1')
-    a.add('w', 'd5', 'd0')
-    a.andi('w', 63, 'd0')
-    a.add('w', 'd0', 'd1')
-    a.add('w', 'd1', 'd1')                 # byte offset in the plane
-    a.lea(FB_BUF, 'a0')
-    a.raw(W(0xD0C1))                       # adda.w d1,a0
-    a.moveq(0, 'd0')
-    a.move('b', '$2(a2)', 'd0')
-    a.add('w', 'd0', 'd0')                 # kind * 2
-    a.btst(1, 'd2')
-    a.br('beq', 'p_top')
-    a.addi('w', 0x1800, 'd0')              # bottom row: same tiles turned 180 degrees (V + H flip)
-    a.label('p_top')
-    a.move('w', 'd2', '-(a7)')
-    a.addq('w', 1, '(a7)')
-    a.andi('w', 2, '(a7)+')                # cells 1 and 2 use the right-hand tile
-    a.br('beq', 'p_lt')
-    a.addq('w', 1, 'd0')
-    a.label('p_lt')
-    a.addi('w', 0xC000 | FB_T0, 'd0')      # high priority, palette line 2
-    a.tst('w', 'd3')
-    a.br('beq', 'p_hide')
-    a.cmp('w', '(a0)', 'd0')
-    a.br('beq', 'p_nk')
-    a.move('w', '(a0)', '-(a7)')
-    a.andi('w', 0x7FF, '(a7)')
-    a.cmpi('w', FB_BLANK, '(a7)+')
-    a.br('bne', 'p_nk')                    # something of the game's own is there
-    a.move('w', 'd0', '(a0)')
-    a.br('bsr', 'vwrite')
-    a.br('bra', 'p_nk')
-    a.label('p_hide')
-    a.cmp('w', '(a0)', 'd0')
-    a.br('bne', 'p_nk')
-    a.move('w', '#%d' % FB_BLANK, 'd0')
-    a.move('w', 'd0', '(a0)')
-    a.br('bsr', 'vwrite')
-    a.label('p_nk')
-    a.addq('w', 1, 'd2')
-    a.cmpi('w', 4, 'd2')
-    a.br('blt', 'p_k')
+    a.tst('w', SIG + 18)                   # overlay up: hide every splat
+    a.br('beq', 'p_vis2')
+    a.moveq(0, 'd3')
+    a.label('p_vis2')
+    a.moveq(0, 'd2')                       # a1 = the 4 words of this kind
+    a.move('b', '$2(a2)', 'd2')
+    a.lsl_w(3, 'd2')
+    a.lea(WT, 'a1')
+    a.raw(W(0xD2C2))                       # adda.w d2,a1
+    for k in range(4):
+        kx, ky = k & 1, k >> 1
+        sk = 'p_s%d' % k
+        a.raw(W(0x300D))                   # move.w a5,d0
+        if kx: a.addq('w', 1, 'd0')
+        a.cmpi('w', 41, 'd0')              # columns X0 .. X0+40
+        a.br('bcc', sk)
+        a.raw(W(0x320E))                   # move.w a6,d1
+        a.addq('w', ky + 1, 'd1')
+        a.cmpi('w', 31, 'd1')              # rows Y0-1 .. Y0+29
+        a.br('bcc', sk)
+        a.subq('w', 1, 'd1')
+        a.add('w', 'd6', 'd1')
+        a.andi('w', 31, 'd1')
+        a.lsl_w(7, 'd1')
+        a.add('w', 'd5', 'd0')
+        a.andi('w', 63, 'd0')
+        a.add('w', 'd0', 'd0')
+        a.add('w', 'd0', 'd1')             # byte offset in the plane
+        a.lea(FB_BUF, 'a0')
+        a.raw(W(0xD0C1))                   # adda.w d1,a0
+        a.move('w', '$%x(a1)' % (2 * k) if k else '(a1)', 'd0')
+        a.tst('w', 'd3')
+        a.br('beq', sk + 'h')
+        a.cmp('w', '(a0)', 'd0')
+        a.br('beq', sk)
+        a.move('w', '(a0)', 'd2')
+        a.andi('w', 0x7FF, 'd2')
+        a.cmpi('w', FB_BLANK, 'd2')
+        a.br('bne', sk)                    # something of the game's own is there
+        a.move('w', 'd0', '(a0)')
+        a.br('bsr', 'vwrite')
+        a.br('bra', sk)
+        a.label(sk + 'h')
+        a.cmp('w', '(a0)', 'd0')
+        a.br('bne', sk)
+        a.move('w', '#%d' % FB_BLANK, 'd0')
+        a.move('w', 'd0', '(a0)')
+        a.br('bsr', 'vwrite')
+        a.label(sk)
     a.label('p_ne')
     a.addq('l', 6, 'a2')
     a.dbra('d7', 'p_lp')
     a.label('p_out')
+    a.clr('b', FORCE)                      # (an empty list leaves the pass before the overlay test)
+    if prof:                               # lines = (vblanks now - then) * 262 + V now - V then; sum, count, max at prof+4/8/12
+        def lin(d):
+            a.cmpi('w', 0xEA, d)
+            a.br('bls', 'pl_%s' % d)
+            a.addq('w', 6, d)
+            a.label('pl_%s' % d)
+        a.moveq(0, 'd0')
+        a.move('b', 0xC00008, 'd0')
+        lin('d0')
+        a.move('w', prof, 'd1')
+        lin('d1')
+        a.sub('w', 'd1', 'd0')
+        a.move('w', 0xFFFFF4E6, 'd1')
+        a.sub('w', prof + 2, 'd1')
+        a.br('beq', 'pl_clean')            # a vblank inside the pass: its handler time is in the count, keep apart
+        a.addq('l', 1, prof + 14)
+        a.br('bra', 'pl_nomax')
+        a.label('pl_clean')
+        a.ext('l', 'd0')
+        a.br('bmi', 'pl_nomax')            # (V counter read across a mode change: drop)
+        a.raw(W(0xD1B9) + L(prof + 4))     # add.l d0,prof+4
+        a.addq('l', 1, prof + 8)
+        a.cmp('w', prof + 12, 'd0')
+        a.br('ble', 'pl_nomax')
+        a.move('w', 'd0', prof + 12)
+        a.label('pl_nomax')
     a.movem_pop(0xFF, 0x7F)
     a.rts()
 
@@ -881,38 +1143,44 @@ def fb_code(org, ram, art_at):
     a.raw(W(0x4FEF) + W(0x128))            # lea $128(a7),a7
     a.raw(W(0x4CDF) + W(0x3CF8))           # movem.l (a7)+,d3-d7/a2-a5
     a.rts()
+    a.label('words')
+    a.raw(b''.join(W(fb_word(kd, k)) for kd in range(FB_NKIND) for k in range(4)))
     return a
 
 
-def apply_football(orig, b, base=0x220000, ram=0xFFFFF174):
+def apply_football(orig, b, base=0x220000, ram=FB_RAM, prof=None):
     """Patch b (XMLF build, 4 MiB after --blood) in place. Returns (end, report)."""
     end_lim = 0x240000
     assert len(b) >= end_lim
     assert b[base:end_lim] == b'\xff' * (end_lim - base), 'stains ROM area not free'
     sites = {FB_DEATH_SITE: '4243162a0037', FB_PASS_SITE: '700111c0e6bc', FB_PSTART_SITE: '23fcffff1504ffffe6be',
-             FB_STEP_SITE: '5239ffffe6c2', FB_FOLLOW_SITE: '508f4cdf1c18', FB_RSTEP_SITE: '162f00513e2f0052', FB_REXIT_SITE: '4fef01284cdf3cf8'}
+             FB_STEP_SITE: '5239ffffe6c2', FB_FOLLOW_SITE: '508f4cdf1c18', FB_OVL_SITE: '4eb9000c4f88', FB_RSTEP_SITE: '162f00513e2f0052', FB_REXIT_SITE: '4fef01284cdf3cf8'}
     for at, hx in sites.items():
         assert b[at:at + len(hx) // 2].hex() == hx == orig[at:at + len(hx) // 2].hex(), hex(at)
-    art = fb_art()
+    a0, a1 = fb_art()
+    art = a0 + a1
+    assert len(a0) == 32 * FB_NT and len(a1) == 32 * FB_NT1
     b[base:base + len(art)] = art
     code_at = base + len(art)
-    a = fb_code(code_at, ram, base)
+    a = fb_code(code_at, ram, base, prof=prof); a.bytes()
+    a = fb_code(code_at, ram, base, a.labels, prof=prof)       # second pass: word table address known
     code = a.bytes()
     b[code_at:code_at + len(code)] = code
     end = code_at + len(code)
     assert end <= end_lim
-    lst = listing(code, code_at)
+    lst = listing(code[:a.labels['words'] - code_at], code_at)
     J = lambda t: W(0x4EB9) + L(t)
     b[FB_DEATH_SITE:FB_DEATH_SITE + 6] = J(a.labels['death'])
     b[FB_PASS_SITE:FB_PASS_SITE + 6] = J(a.labels['pass'])
     b[FB_FOLLOW_SITE:FB_FOLLOW_SITE + 6] = W(0x4EF9) + L(a.labels['fend'])
+    b[FB_OVL_SITE:FB_OVL_SITE + 6] = J(a.labels['ovh'])
     b[FB_PSTART_SITE:FB_PSTART_SITE + 10] = J(a.labels['pstart']) + W(0x4E71) * 2
     b[FB_STEP_SITE:FB_STEP_SITE + 6] = J(a.labels['step'])
     b[FB_RSTEP_SITE:FB_RSTEP_SITE + 8] = J(a.labels['rstep']) + W(0x4E71)
     b[FB_REXIT_SITE:FB_REXIT_SITE + 8] = W(0x4EF9) + L(a.labels['rexit']) + W(0x4E71)
-    return end, {'rom': [hex(base), hex(end)], 'ram': [hex(ram & 0xFFFFFF), hex((ram + 12 + 6 * FB_N - 1) & 0xFFFFFF)],
-                 'tiles': [hex(FB_T0), hex(FB_T0 + FB_NT - 1)], 'splats_max': FB_N,
-                 'entry': {k: hex(v) for k, v in a.labels.items() if k in ('death', 'pass', 'fend', 'pcore', 'fart', 'pstart', 'step', 'rstep', 'rexit')},
+    return end, {'rom': [hex(base), hex(end)], 'ram': [hex(ram & 0xFFFFFF), hex((ram + 12 + 6 * FB_N + 22 - 1) & 0xFFFFFF)],
+                 'tiles': [hex(FB_T0), hex(FB_T0 + FB_NT - 1), hex(FB_T1), hex(FB_T1 + FB_NT1 - 1)], 'splats_max': FB_N,
+                 'entry': {k: hex(v) for k, v in a.labels.items() if k in ('death', 'pass', 'fend', 'pcore', 'fart', 'pstart', 'step', 'rstep', 'rexit', 'words')},
                  'sites': [hex(x) for x in sites], 'listing_lines': len(lst)}
 
 

@@ -27,6 +27,9 @@ The patch:
     free that header with $1593e / $15962 and then do the original lea;
   * the 90 logo map words at $41BFE are rewritten in place.
 The old logo tiles stay in the main picture, unused.
+
+The same flag also gives the playoff bracket screen's small logo the EXTREME treatment
+(apply_playoff, appended after the setup-menu data; see the "playoff bracket logo" section).
 """
 import struct, sys
 from pathlib import Path
@@ -272,6 +275,166 @@ def preview(box, cram_line1, scale=3):
 LINE1 = [0x000, 0x208, 0x0EE, 0x0AE, 0x04C, 0x0C8, 0x0A6, 0x084, 0x062, 0x666, 0x42E, 0xAAA, 0xEEE, 0x444, 0x222, 0x000]
 
 
+# ---------------------------------------------------------------- playoff bracket logo
+# How the playoff bracket's small logo is stored and drawn (pol_logo agent, 2026-12-12; evidence
+# qa/pol_logo/notes.txt; static scan tools/pl_scan.py + tools/pl_pics.py, live VDP dump tools/pl_vdpinfo.py):
+#  * Screen 11 ($1BCBA table -> $11AE4) sets up with $11CBA, which loads picture header $36CA4
+#    {tiles $372D0, first tile 1, 311 tiles, 28 x 28 cells; map words follow at $36CB0} with
+#    `lea $36CA4,a5; jsr $1593E` at $11CE8; teardown $11D44 frees it at $11D64 (`lea $36CA4,a5;
+#    jsr $15962`). These are the only two references to $36CA4 in the ROM.
+#  * The picture holds both conference panels, the logo and the champion trophy. The logo is
+#    drawn only by $11F40 (called from the bracket redraw $11E0C) through the $1449C argument
+#    record at $1F140: {src $36CC8 = picture rows 0-6 cols 12-27, $20 bytes per row, VRAM
+#    $F118 = window row 2 col 12, VRAM stride $80, src stride $38, 7 rows}. $1F140 is referenced
+#    only at $11F42. The champion screen ($1291A) draws the trophy through $1F132 instead.
+#  * Window plane $F000 covers the whole screen (regs 17/18 = $14/$1C); logo words are $40xx:
+#    palette line 2, low priority, transparent background (plane B stars show around it).
+#    Line 2 on that screen: 1 = $40E red, 2 = $008 dark red, 8 = $000 black outline,
+#    9 = $EEE, 10 = $AAA, 11 = $444 (the logo's own colours; see notes for the stability check).
+# The patch: the logo box grows to window rows 0-9 x cols 12-27; EXTREME (the setup-menu art
+# above, recoloured to line 2 and outlined in black like the bracket logo) goes on top and the
+# original logo moves down unchanged. Its tiles are a second picture header loaded with the
+# game's own $1593E / $15962 from two 6-byte hooks; the $1F140 record is repointed to a new
+# map in this module's area (data only). Picture $36CA4 itself is not changed.
+PO_HDR, PO_REC = 0x36CA4, 0x1F140
+PO_LOAD, PO_FREE = 0x11CE8, 0x11D64           # lea $36ca4,a5 ; next jsr $1593e / jsr $15962
+PO_REC_ORIG = (0x36CC8, 0x20, 0xF118, 0x80, 0x38, 7)
+PO_COL0, PO_COLS, PO_ROWS = 12, 16, 10        # new box: window rows 0-9, cols 12-27
+PO_SRC_Y = 16                                 # original logo top = window row 2
+PO_BLANK = 0x4004                             # the picture's own empty tile (all colour 0), line 2
+PO_EX_Y = 4                                   # top of EXTREME's outline (conference panels start at y 3)
+PO_MAP = {RED: 1, DARK: 2, WHITE: 9}          # setup-menu colours -> bracket line 2
+PO_BLACK = 8
+PO_LINE2 = [0xEC0, 0x40E, 0x008, 0xCEE, 0x0EE, 0x06E, 0x02A, 0x008, 0x000, 0xEEE, 0xAAA, 0x444, 0x8AE, 0x48C, 0x268, 0x024]
+
+
+def _dilate(m):
+    g = m.copy()
+    g[1:] |= m[:-1]; g[:-1] |= m[1:]; g[:, 1:] |= m[:, :-1]; g[:, :-1] |= m[:, 1:]
+    g[1:, 1:] |= m[:-1, :-1]; g[1:, :-1] |= m[:-1, 1:]; g[:-1, 1:] |= m[1:, :-1]; g[:-1, :-1] |= m[1:, 1:]
+    return g
+
+
+def playoff_original(rom):
+    """The bracket logo (16 x 7 cells) as line-2 colour indices, read through the $1F140 record."""
+    rec = struct.unpack_from('>IHHHHH', rom, PO_REC)
+    assert rec == PO_REC_ORIG, [hex(x) for x in rec]
+    ptr, first, count, w, h = struct.unpack_from('>IHHHH', rom, PO_HDR)
+    assert (ptr, first, count, w, h) == (0x372D0, 1, 311, 28, 28)
+    img = np.zeros((7 * 8, PO_COLS * 8), np.int16)
+    for cy in range(7):
+        for cx in range(PO_COLS):
+            e = struct.unpack_from('>H', rom, rec[0] + cy * rec[4] + cx * 2)[0]
+            assert e & 0xE000 == 0x4000 and 1 <= (e & 0x7FF) <= count, hex(e)
+            a = tile_arr(rom, ptr, first, e & 0x7FF)
+            if e & 0x800: a = a[:, ::-1]
+            if e & 0x1000: a = a[::-1]
+            img[cy * 8:cy * 8 + 8, cx * 8:cx * 8 + 8] = a
+    assert not tile_arr(rom, ptr, first, PO_BLANK & 0x7FF).any()
+    return img
+
+
+def playoff_extreme():
+    """EXTREME from the setup-menu art, in line-2 colours with a 1 px black outline."""
+    ex = extreme_row()
+    assert set(np.unique(ex).tolist()) <= {0, RED, DARK, WHITE}
+    out = np.zeros((ex.shape[0] + 2, ex.shape[1] + 2), np.int16)
+    for k, v in PO_MAP.items(): out[1:-1, 1:-1][ex == k] = v
+    lit = out > 0
+    out[_dilate(lit) & ~lit] = PO_BLACK
+    return out
+
+
+def playoff_compose(rom):
+    o = playoff_original(rom)
+    assert set(np.unique(o).tolist()) <= {0, 1, 2, 8, 9, 10, 11}
+    ex = playoff_extreme()
+    xs = np.where(o.any(0))[0]
+    x0 = (xs.min() + xs.max() + 1) // 2 - ex.shape[1] // 2       # centre EXTREME on the logo
+    H, W = PO_ROWS * 8, PO_COLS * 8
+    assert x0 >= 0 and x0 + ex.shape[1] <= W
+    exl = np.zeros((H, W), bool); exl[PO_EX_Y:PO_EX_Y + ex.shape[0], x0:x0 + ex.shape[1]] = ex > 0
+    near = _dilate(exl)                                          # keep a 1 px clear gap between the outlines
+    for shift in range(H):
+        y = PO_SRC_Y + shift
+        assert y + o.shape[0] <= H, 'logo does not fit'
+        lo = np.zeros_like(exl); lo[y:y + o.shape[0]] = o > 0
+        if not (lo & near).any(): break
+    box = np.zeros((H, W), np.int16)
+    box[y:y + o.shape[0]] = o
+    reg = box[PO_EX_Y:PO_EX_Y + ex.shape[0], x0:x0 + ex.shape[1]]
+    np.copyto(reg, ex, where=ex > 0)
+    return o, box, shift
+
+
+def playoff_encode(box, first):
+    """Re-tile (flip folding); empty cells use the picture's own blank tile word."""
+    tiles, lookup = [], {}
+    words = np.zeros((PO_ROWS, PO_COLS), np.int64)
+    for cy in range(PO_ROWS):
+        for cx in range(PO_COLS):
+            a = box[cy * 8:cy * 8 + 8, cx * 8:cx * 8 + 8].astype(np.uint8)
+            if not a.any():
+                words[cy, cx] = PO_BLANK; continue
+            found = None
+            for hf in (0, 1):
+                for vf in (0, 1):
+                    bb = a[:, ::-1] if hf else a
+                    bb = bb[::-1] if vf else bb
+                    if bb.tobytes() in lookup: found = (lookup[bb.tobytes()], hf, vf); break
+                if found: break
+            if not found:
+                lookup[a.tobytes()] = len(tiles); tiles.append(a); found = (len(tiles) - 1, 0, 0)
+            t, hf, vf = found
+            words[cy, cx] = 0x4000 | (vf << 12) | (hf << 11) | (first + t)
+    tb = bytearray()
+    for a in tiles:
+        for y in range(8):
+            for x in range(0, 8, 2): tb.append((int(a[y, x]) << 4) | int(a[y, x + 1]))
+    return words, bytes(tb)
+
+
+def apply_playoff(orig, b, base, end):
+    """Bracket-screen logo. New data and code in [base, end)."""
+    assert b[base:end] == b'\xff' * (end - base)
+    check(b, PO_LOAD, '4bf9' + f'{PO_HDR:08x}' + '4eb9' + f'{LOADER:08x}')
+    check(b, PO_FREE, '4bf9' + f'{PO_HDR:08x}' + '4eb9' + f'{FREER:08x}')
+    assert bytes(b[PO_REC:PO_REC + 14]) == bytes(orig[PO_REC:PO_REC + 14])
+    assert bytes(b[PO_HDR:PO_HDR + 12 + 28 * 28 * 2]) == bytes(orig[PO_HDR:PO_HDR + 12 + 28 * 28 * 2])
+    o, box, shift = playoff_compose(bytes(orig))
+    _, probe = playoff_encode(box, 0)
+    n = len(probe) // 32
+    first = VRAM_END - n
+    words, tiles = playoff_encode(box, first)
+    at = (base + 1) & ~1
+    hdr = at; at += 12
+    tptr = at; b[at:at + len(tiles)] = tiles; at += len(tiles)
+    b[hdr:hdr + 12] = L32(tptr) + W16(first) + W16(n) + W16(PO_COLS) + W16(PO_ROWS)
+    mp = at
+    for cy in range(PO_ROWS):
+        for cx in range(PO_COLS):
+            b[at:at + 2] = W16(int(words[cy, cx])); at += 2
+    load = at
+    code = (W16(0x4BF9) + L32(hdr) + W16(0x4EB9) + L32(LOADER)      # lea POHDR,a5; jsr $1593e
+            + W16(0x4BF9) + L32(PO_HDR) + W16(0x4E75))               # lea $36ca4,a5; rts
+    b[at:at + len(code)] = code; at += len(code)
+    free = at
+    code = (W16(0x4BF9) + L32(hdr) + W16(0x4EB9) + L32(FREER)       # lea POHDR,a5; jsr $15962
+            + W16(0x4BF9) + L32(PO_HDR) + W16(0x4E75))
+    b[at:at + len(code)] = code; at += len(code)
+    assert at <= end
+    b[PO_LOAD:PO_LOAD + 6] = W16(0x4EB9) + L32(load)                 # jsr LOAD (6 bytes, same as the lea)
+    b[PO_FREE:PO_FREE + 6] = W16(0x4EB9) + L32(free)
+    # $1449C record: src, bytes per row, VRAM dest (window row 0 col 12), VRAM stride, src stride, rows
+    b[PO_REC:PO_REC + 14] = (L32(mp) + W16(PO_COLS * 2) + W16(0xF000 + PO_COL0 * 2) + W16(0x80)
+                             + W16(PO_COLS * 2) + W16(PO_ROWS))
+    return at, {'data': hex(base), 'header': hex(hdr), 'tiles': n, 'vram_first_tile': hex(first),
+                'vram_range': f'${first * 32:04X}-${VRAM_END * 32 - 1:04X}', 'map': hex(mp), 'logo_shift_px': shift,
+                'stub_load': hex(load), 'stub_free': hex(free), 'sites': [hex(PO_LOAD), hex(PO_FREE)],
+                'record': hex(PO_REC), 'window_box': f'rows 0-{PO_ROWS - 1} cols {PO_COL0}-{PO_COL0 + PO_COLS - 1}',
+                'last_byte': hex(at - 1)}
+
+
 # ---------------------------------------------------------------- patch
 def check(b, at, hexbytes):
     assert bytes(b[at:at + len(hexbytes) // 2]).hex() == hexbytes, (hex(at), bytes(b[at:at + 8]).hex())
@@ -310,10 +473,12 @@ def apply(orig, b, base=0x340000, end=0x360000):
     for cy in range(ROWS):
         for cx in range(COLS):
             struct.pack_into('>H', b, MAP + ((ROW0 + cy) * MAPW + COL0 + cx) * 2, int(words[cy, cx]))
+    at, po = apply_playoff(orig, b, at, end)                       # playoff bracket logo (screen 11)
     return at, {'data': hex(base), 'header': hex(hdr), 'tiles': n, 'vram_first_tile': hex(first),
                 'vram_range': f'${first * 32:04X}-${VRAM_END * 32 - 1:04X}', 'stub_load': hex(load), 'stub_free': hex(free),
                 'sites_load': [hex(s) for s in SITES_LOAD], 'sites_free': [hex(s) for s in SITES_FREE],
-                'map_words': f'${MAP:X} rows {ROW0}-{ROW0 + ROWS - 1} cols {COL0}-{COL0 + COLS - 1}'}
+                'map_words': f'${MAP:X} rows {ROW0}-{ROW0 + ROWS - 1} cols {COL0}-{COL0 + COLS - 1}',
+                'playoff': po}
 
 
 if __name__ == '__main__':

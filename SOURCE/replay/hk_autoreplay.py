@@ -18,10 +18,25 @@ Hooks (all checked byte-for-byte against the clean ROM):
       (+ running frame total; first player newly in death state 18 -> pending)
   * $FCC0  jsr $48FC (live-play pause check)               -> jsr HK_CHK
       (pending death old enough, not demo: return 2 = "A - REPLAY")
+  * $9E2E  bsr $9FEA; bsr $9F82 (first replay frame)        -> jsr HK_OPEN; nop
+      (auto: backdrop colour black before that first, slow frame is built)
   * $9E36  display on (14 bytes)                           -> jsr HK_PRE; 4x nop
       (auto: skip to a little before the death while the screen is still off)
   * $9E44  move.w #1,-$a(a6) (replay frame index)          -> jsr HK_FF (= frames skipped)
   * $9E7E  pad read in the replay loop (12 bytes)          -> jsr HK_PAD; 3x nop
+
+Lead-in (2026-12-12; was ~1-3.5 s of plain ice colour): while the display is off the screen shows the
+backdrop, CRAM colour 0 (VDP reg 7 = $00), which the replay's palette fade-in turns from black to the ice
+colour.  In auto mode HK_OPEN now makes colour 0 black before the replay builds its first frame (start,
+target and current word of fade entry 0 = 0, upload flag $DB24 set) and HK_PRE puts it back before the
+display goes on: if the replay's fade-in is still running, only the target goes back (entry 0 keeps its own
+step and progress, so it fades in with the other colours as before); if it is done, start/target/colour go
+back and HK_PRE waits for the vblank upload.  The skip itself is also faster: a skipped
+frame draws nothing, so the piece list is marked full ($E524 = $50, the limit checked at $1572E) right after
+its reset ($1568E) and every piece add returns at once; that halves the lead-in (k00: 208 -> ~96 frames)
+and the replay that follows is the same picture for picture (qa/pol_replay).
+Leaving the replay: unchanged.  The replay's own START exit ($9F5E) and state 7 ($FC2C: fade all colours
+to black, wait, display off) already end on a black screen, and live play fades in from black.
 """
 import struct
 from asm68k import Asm, listing
@@ -29,13 +44,18 @@ from asm68k import Asm, listing
 TEAMS = (0xFFFFB46E, 0xFFFFB918)      # 6 player records each, stride $76, state +$70
 DEATH_STATE = 18
 COUNT, PADS, DEMO = 0xFFFFC2CE, 0xFFFFCA5A, 0xFFFFCA1C
+FADE0, PAL0, PALUP = 0xFFFFD924, 0xFFFFD8A4, 0xFFFFDB24   # fade entry 0 (+0 start, +2 target, +4 progress, +6 step; 0 = idle,
+                                                           # vblank task $149F6), colour 0, CRAM upload flag (vblank task $14AD4)
+PIECES, PIECE_MAX = 0xFFFFE524, 0x50                       # piece count ($1568E sets 1; $1572E: add skipped at $50)
+SR_PUSH, MASK_INT, SR_POP = bytes.fromhex('40e7'), bytes.fromhex('007c0700'), bytes.fromhex('46df')  # move sr,-(a7); ori #$700,sr; move (a7)+,sr
+ST_PALUP = bytes.fromhex('50f8db24')                       # st.b $db24.w
 HOOKS = {0x9D92: '4eb90001450c5278c2ce', 0xFCC0: '4eb9000048fc', 0x9E44: '3d7c0001fff6', 0x9E36: '08f80006ca6733f8ca6600c00004',
-         0x9E7E: '41f8ca5a302effec30300000'}
+         0x9E7E: '41f8ca5a302effec30300000', 0x9E2E: '610001ba6100014e'}
 
 
 def ram(v):
     return dict(AUTO=v, PEND=v + 1, ARM=v + 2, TOTAL=v + 4, DEATHT=v + 6, START=v + 8, ACC=v + 10, HOLD=v + 12,
-                PREV=v + 14, FFI=v + 26, LASTT=v + 28, LASTV=v + 30)          # PREV: 12 bytes
+                PREV=v + 14, FFI=v + 26, LASTT=v + 28, LASTV=v + 30, BACK=v + 32)   # PREV: 12 bytes; BACK: saved colour 0
 
 
 def code(org, v, before, after, maxage, hold, cool):
@@ -86,6 +106,18 @@ def code(org, v, before, after, maxage, hold, cool):
 
     # before the replay turns the display on ($9E36): skip ahead with the screen blank.
     # Skipped records still queue tile uploads that wait for vblank (~1 frame each).
+    ent['open'] = a.here()                                   # replaces bsr $9FEA; bsr $9F82 at $9E2E
+    a.tst('b', R['AUTO']); a.br('beq', 'op_draw')
+    # backdrop (colour 0) black while the display is off: fade entry 0 from black to black
+    # (interrupts masked like the game's own $1498C: the fade and upload run as vblank tasks)
+    a.raw(SR_PUSH + MASK_INT)
+    a.move('w', FADE0 + 2, R['BACK'])
+    a.clr('w', FADE0); a.clr('w', FADE0 + 2); a.clr('w', PAL0); a.raw(ST_PALUP)
+    a.raw(SR_POP)
+    a.label('op_draw')
+    a.jsr(0x9FEA); a.jsr(0x9F82)
+    a.rts()
+
     ent['pre'] = a.here()
     a.move('w', '#1', R['FFI'])
     a.tst('b', R['AUTO']); a.br('beq', 'pre_on')
@@ -93,8 +125,18 @@ def code(org, v, before, after, maxage, hold, cool):
     a.move('w', R['FFI'], 'd0'); a.addq('w', 1, 'd0'); a.cmp('w', R['START'], 'd0'); a.br('bcc', 'ff_last')
     a.jsr(0x9FEA); a.br('bsr', 'ff_frame'); a.addq('w', 1, R['FFI']); a.br('bra', 'ff_loop')
     a.label('ff_last')                                       # last skipped frame drawn in full: the replay opens on it
-    a.move('w', R['FFI'], 'd0'); a.cmp('w', R['START'], 'd0'); a.br('bcc', 'pre_on')
+    a.move('w', R['FFI'], 'd0'); a.cmp('w', R['START'], 'd0'); a.br('bcc', 'pre_back')
     a.jsr(0x9FEA); a.jsr(0x9F82); a.addq('w', 1, R['FFI'])
+    a.label('pre_back')                                      # colour 0 back
+    a.raw(SR_PUSH + MASK_INT)
+    a.tst('w', FADE0 + 6); a.br('beq', 'pb_still')
+    a.move('w', R['BACK'], FADE0 + 2)                        # its fade-in still running: it goes on from black
+    a.raw(SR_POP); a.br('bra', 'pre_on')                     # to the real colour in step with the others
+    a.label('pb_still')
+    a.move('w', R['BACK'], FADE0); a.move('w', R['BACK'], FADE0 + 2); a.move('w', R['BACK'], PAL0); a.raw(ST_PALUP)
+    a.raw(SR_POP)
+    a.label('pre_up')                                        # fade done: wait for the vblank upload
+    a.tst('w', PALUP); a.br('bne', 'pre_up')
     a.label('pre_on')
     a.raw(bytes.fromhex('08f80006ca67'))                     # bset #6,$ca67.w   (replaced: display on)
     a.raw(bytes.fromhex('33f8ca6600c00004'))                 # move.w $ca66.w,$c00004.l
@@ -110,6 +152,7 @@ def code(org, v, before, after, maxage, hold, cool):
     # ($157B0, $14F6C, $14FAE, $148A8 = wait for the vblank DMA queue, $A04A)
     a.label('ff_frame')
     a.lea(0xFFFFC2BE, 'a5'); a.jsr(0x14548); a.jsr(0x1568E)
+    a.move('w', '#%d' % PIECE_MAX, PIECES)                  # nothing is drawn here: piece list full, adds return
     a.lea(0xFFFFB0E8, 'a5'); a.jsr(0x5CE4)
     a.lea(0xFFFFB402, 'a5'); a.jsr(0x3B46)
     a.lea(0xFFFFB8AC, 'a5'); a.jsr(0x3B46)
@@ -157,6 +200,7 @@ def apply(b, base, v, before=15, after=25, maxage=240, hold=40, cool=630):
     b[0xFCC0:0xFCC6] = J(ent['chk'])
     b[0x9E44:0x9E4A] = J(ent['ff'])
     b[0x9E36:0x9E44] = J(ent['pre']) + b'Nq' * 4
+    b[0x9E2E:0x9E36] = J(ent['open']) + b'Nq'
     b[0x9E7E:0x9E8A] = J(ent['pad']) + b'\x4e\x71' * 3
     return base + len(blob), {k: hex(x) for k, x in ent.items()} | {'records_before': before, 'records_after': after,
                                                                     'max_age': maxage, 'hold_frames': hold, 'cooldown_records': cool, 'speed': 0.5, 'ram': hex(v)}

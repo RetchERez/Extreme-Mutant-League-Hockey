@@ -9,7 +9,7 @@ A gore and personality update for Mutant League Hockey (Sega Genesis / Mega Driv
 **Gore**
 - Death effects for every body type: trolls and goalies bleed and throw flesh, bone and teeth; skeletons throw bones, a ribcage and a jaw; robots throw bolts, plates and springs and leak oil
 - Every big check throws a spray: blood, oil or bone chips by body type
-- Blood, oil and bone-dust stains stay on the ice where players died, until the period ends
+- Blood, oil and bone stains stay on the ice where players died, until the period ends
 - Debris drawn at the game's own sprite scale, in colors that match every team
 - Body parts add up: no extra eyes or a second skull; robots never bleed
 
@@ -20,7 +20,7 @@ A gore and personality update for Mutant League Hockey (Sega Genesis / Mega Driv
 
 **Extreme rules**
 - Death Index ANNIHILATION hits three times as hard: about twice as many deaths, and about twice as many fights
-- Teams never run out of players: when nobody healthy is left on the bench, a fallen player's slot comes back
+- RESERVES now starts ENABLED: a reserve with a new name and number takes a fallen player's place, so teams never run out; DISABLED plays as the original
 
 **Death replays**
 - The game's own replay runs by itself after a death, slowed down, starting just before it; any button skips it
@@ -29,7 +29,7 @@ A gore and personality update for Mutant League Hockey (Sega Genesis / Mega Driv
 - 116 new coach lines across all eight coaches, in each coach's voice; new lines for the new-ref screen
 
 **Title and menu**
-- New EXTREME title logo and setup-menu logo
+- New EXTREME title logo, setup-menu logo and playoff bracket logo
 
 **Speed**
 - Some of the game's own math and sprite routines run faster with exactly the same results; about 10% more game updates per second in live play
@@ -38,24 +38,24 @@ Teams, rinks, hazards, AI and controls are unchanged.
 
 | | | |
 |---|---|---|
-| ![](SCREENSHOTS/01_title.png) | ![](SCREENSHOTS/02_menu_extreme_death_index.png) | ![](SCREENSHOTS/03_coach_new_line_scampi.png) |
-| ![](SCREENSHOTS/04_death_robot_freeze_land.png) | ![](SCREENSHOTS/05_death_troll_puke_palace.png) | ![](SCREENSHOTS/06_death_skeleton_prig_palace.png) |
-| ![](SCREENSHOTS/07_double_death_ice_asylum.png) | ![](SCREENSHOTS/08_stained_ice_freeze_land.png) | ![](SCREENSHOTS/09_check_spray_puke_palace.png) |
-| ![](SCREENSHOTS/10_fight_late_stage.png) | ![](SCREENSHOTS/11_auto_replay_puck_dome.png) |  |
+| ![](SCREENSHOTS/01_title.png) | ![](SCREENSHOTS/02_menu_reserves_enabled_annihilation.png) | ![](SCREENSHOTS/03_playoff_bracket_extreme_logo.png) |
+| ![](SCREENSHOTS/04_coach_new_line_scampi.png) | ![](SCREENSHOTS/05_death_troll_ice_asylum.png) | ![](SCREENSHOTS/06_death_skeletons_frozen_palace.png) |
+| ![](SCREENSHOTS/07_death_robot_prig_palace.png) | ![](SCREENSHOTS/08_bone_blood_stains_puck_dome.png) | ![](SCREENSHOTS/09_check_spray_prig_palace.png) |
+| ![](SCREENSHOTS/10_fight_late_stage.png) | ![](SCREENSHOTS/11_auto_replay_freeze_land.png) | ![](SCREENSHOTS/12_reserve_new_name_giblet.png) |
 
 ## How to apply
 
 Download `XMLH_v1.0.bps` from the release and apply it to a clean ROM with any BPS patcher (Floating IPS, beat or Rom Patcher JS).
 
 - Clean ROM: Mutant League Hockey (USA, Europe), 2,097,152 bytes, CRC32 `3529180F`
-- Result: 4,194,304 bytes, CRC32 `EF5AA482`
+- Result: 4,194,304 bytes, CRC32 `443B9C34`
 
 Set the Death Index to ANNIHILATION for the full carnage.
 
 ## Known limits
 
 - Tested in the BlastEm and PicoDrive emulators; not yet tested on real hardware or flash carts
-- A player called up for a fallen one has that player's name and number
+- A slot's reserve names repeat after 3 call-ups
 - Full seasons, playoffs, passwords and 2-player matches have not been played through
 
 No ROMs are included. `SOURCE/build.py` rebuilds the result byte for byte from the clean ROM.
