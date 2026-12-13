@@ -34,7 +34,7 @@ What the patch does:
 
 Football: see the comment block above fb_code (plane A cells over the field, per-frame pass at the end of the
 camera follow $C6EBE and after the full redraw $C4F88, death hook $C95D8, replay hooks $1248/$138C/$13BA/$1A52;
-cleared when the half or the field changes; 128 splats per half in RAM $FF0000-$FF031E; bone remains in 4 styles
+cleared when the half or the field changes and whenever the game block is wiped (new game, demo, back to setup: FB_NEWGAME_SITES); 128 splats per half in RAM $FF0000-$FF031E; bone remains in 4 styles
 from 4 tiles, $7DA/$7DB + $7E0/$7E1). The pass skips its walk when nothing it reads changed (camera cell, buffer
 origin, replay step, list, play) for FB_PASSES passes in a row, so a still camera costs ~60 cycles.
 In-field speech screens (coach, referee, player intros) and the score panels: the hook at $DBF34 takes every stain
@@ -199,6 +199,9 @@ HK_STATE, HK_FRAMES, HK_CUR = 0xFFFFB05E, 0xFFFFC2CE, 0xFFFFC2CA
 HK_RF_SITE = 0x9F86          # jsr $14548 (first read of a replay frame, in $9F82)
 HK_DROP_SITE = 0x9D2C        # subq.w #1,$c2ce.w; movea.l (a7)+,a5 (ring dropped its oldest frame)
 HK_RST_SITE = 0x9D04         # clr.w $c2ce.w; clr.w $c2d2.w (stream reset)
+HK_SKIPF = 0xFFFFF822        # set by src/replay/hk_autoreplay.py while the auto replay skips ahead with the display off
+HK_NEWGAME_SITE = 0xB2C4     # jsr $24F8 (period := 0) in $B2B0, the clock set-up of the game init $B172 (bsr at $B17A):
+                             # once per new game, attract demo and playoff games included
 HK_EXIT_SITE = 0x9F5E        # lea $c2be.w,a5; move.w -6(a6),$c(a5) (replay exit)
 
 
@@ -222,6 +225,7 @@ def _btst_dyn(d, disp, a):
 
 def hk_code(org, ram, t0, tbl=None):
     CNT, PER, BASE, ANYHID, NDEATH, MAG, ENT = ram, ram + 2, ram + 4, ram + 6, ram + 7, ram + 8, ram + 16
+    DIRTY = ram + 10                       # rows were drawn without stains during an auto-replay skip-ahead
     T = tbl or {}
     WT = T.get('words', 0)
     a = A(org)
@@ -430,6 +434,11 @@ def hk_code(org, ram, t0, tbl=None):
     a.movem_push(0xFF, 0x7F)
     a.jsr(HK_DRAW)
     a.movem_load(0xFF, 0x7F, 'a7')
+    a.tst('b', HK_SKIPF)                   # auto replay skipping ahead (display off): no stain cells now, one pass
+    a.br('beq', 'w_go')                    # when it ends (rf below); their DMA entries cost ~2 frames per splat there
+    a.move('b', '#1', DIRTY)
+    a.br('bra', 'w_out')
+    a.label('w_go')
     a.cmpa('l', '#%d' % HK_MAP, 'a1')
     a.br('bne', 'w_out')
     a.cmpi('l', 0x00400020, 'd0')          # plane B is 64x32
@@ -556,11 +565,32 @@ def hk_code(org, ram, t0, tbl=None):
     a.label('rf_nx')
     a.addq('l', ES, 'a2')
     a.dbra('d7', 'rf_lp')
+    a.tst('b', DIRTY)                      # first replay frame drawn after the skip-ahead: every shown splat once
+    a.br('beq', 'rf_out')                  # (oldest first, so newer ones end on top)
+    a.tst('b', HK_SKIPF)
+    a.br('bne', 'rf_out')
+    a.clr('b', DIRTY)
+    a.move('w', CNT, 'd7')
+    a.subq('w', 1, 'd7')
+    a.lea(ENT, 'a2')
+    a.label('rf_dl')
+    a.tst('w', '(a2)')
+    a.br('bmi', 'rf_dn')
+    a.br('bsr', 'qown')
+    a.label('rf_dn')
+    a.addq('l', ES, 'a2')
+    a.dbra('d7', 'rf_dl')
     a.label('rf_out')
     a.movem_pop(0xFF, 0x7F)
     a.jmp(0x14548)
 
     # ---- replay exit (jsr from $9F5E): replaced code, then show every hidden splat again (oldest first)
+    # ---- new game ($B2C4: jsr $24F8 in the game init's clock set-up): forget the period key, so the first chkper
+    # of this game (the rink draw) empties the list; a demo or the last game played in the same period number would
+    # otherwise carry its splats in (qa/pol_stains3)
+    a.label('ngame')
+    a.clr('w', PER)
+    a.raw(W(0x4EF9) + L(0x24F8))           # jmp $24F8 (the replaced call; returns to $B2CA)
     a.label('rx')
     a.lea(0xFFFFC2BE, 'a5')
     a.move('w', '-$6(a6)', '$c(a5)')
@@ -638,7 +668,7 @@ def apply_hockey(orig, b, base=0x320000, ram=0xFFFFF400):
     assert b[HK_DEATH_SITE:HK_DEATH_SITE + 6] == bytes.fromhex('522d00714e75') == orig[HK_DEATH_SITE:HK_DEATH_SITE + 6]
     assert b[HK_CB_SITE - 2:HK_CB_SITE + 6] == bytes.fromhex('2b7c00014e6a0014') == orig[HK_CB_SITE - 2:HK_CB_SITE + 6]
     for at, hx in ((HK_RF_SITE, '4eb900014548'), (HK_DROP_SITE, '5378c2ce2a5f'), (HK_RST_SITE, '4278c2ce4278c2d2'),
-                   (HK_EXIT_SITE, '4bf8c2be3b6efffa000c')):
+                   (HK_EXIT_SITE, '4bf8c2be3b6efffa000c'), (HK_NEWGAME_SITE, '4eb9000024f8')):
         assert b[at:at + len(hx) // 2].hex() == hx == orig[at:at + len(hx) // 2].hex(), hex(at)
     n_rink = U16(orig, HK_HDR + 6); assert n_rink == 0x3DE
     t0 = 1 + n_rink                                     # first stain tile ($3DF)
@@ -670,10 +700,11 @@ def apply_hockey(orig, b, base=0x320000, ram=0xFFFFF400):
     b[HK_DROP_SITE:HK_DROP_SITE + 6] = W(0x4EF9) + L(a.labels['drop'])
     b[HK_RST_SITE:HK_RST_SITE + 8] = W(0x4EB9) + L(a.labels['rst']) + W(0x4E71)
     b[HK_EXIT_SITE:HK_EXIT_SITE + 10] = W(0x4EB9) + L(a.labels['rx']) + W(0x4E71) * 2
+    b[HK_NEWGAME_SITE:HK_NEWGAME_SITE + 6] = W(0x4EB9) + L(a.labels['ngame'])
     return end, {'rom': [hex(base), hex(end)], 'ram': [hex(ram & 0xFFFFFF), hex((ram + 16 + ES * HK_N - 1) & 0xFFFFFF)],
                  'tiles': [hex(t0), hex(t0 + 15)], 'cells_max': HK_N,
                  'entry': {k: hex(v) for k, v in a.labels.items() if k in ('death', 'wrap', 'chkper', 'addcell')},
-                 'sites': [hex(x) for x in (HK_HDR, HK_DEATH_SITE, HK_CB_SITE, HK_RF_SITE, HK_DROP_SITE, HK_RST_SITE, HK_EXIT_SITE)], 'listing_lines': len(lst)}
+                 'sites': [hex(x) for x in (HK_HDR, HK_DEATH_SITE, HK_CB_SITE, HK_RF_SITE, HK_DROP_SITE, HK_RST_SITE, HK_EXIT_SITE, HK_NEWGAME_SITE)], 'listing_lines': len(lst)}
 
 
 # ------------------------------------------------------------------ football
@@ -742,6 +773,11 @@ FB_OVL_COLS = tuple(range(6, 31, 4))
 FB_OVL_NEED = 4
 FB_PASSES = 2                # passes run after any change of what the pass depends on (then skipped until the next change)
 FB_QUARTER = 0xFFFFE30C
+FB_NEWGAME_SITES = (0xC0016, 0xD7DAA, 0xDAE1E)   # the game's three `jsr $DFC2C` (memset) calls that zero the game block
+                             # $FFE30C-$FFE3AD (quarter at +0): $C0016 = attract demo set-up $BFFD4 (it then sets quarter 3),
+                             # $D7DAA = setup screen entry (boot and after every game), $DAE1E = end of a demo / of a game on
+                             # the way back to setup (QA diag ROM tools/pol4_fb_diag.py, qa/pol_stains4/diag_*). No field is
+                             # on screen at any of them.
 
 
 def fb_code(org, ram, art_at, tbl=None, prof=None):
@@ -899,6 +935,9 @@ def fb_code(org, ram, art_at, tbl=None, prof=None):
     a.move('b', '#1', FORCE)               # pass ($C5062) with the overlay forced on, so no stain is drawn back; the
     a.raw(W(0x4EF9) + L(0xC4F88))          # pass keeps them off while the bubble is up (OVL), the game holds this screen
                                            # without the camera follow in player intros. jmp: returns to $DBF3A
+    a.label('ngame')                       # game block wiped (new game / demo / back to setup): forget the list and its
+    a.clr('l', CNT)                        # key (count + key words), so nothing from a game that ended in the first half
+    a.raw(W(0x4EF9) + L(0xDFC2C))          # (forfeit, demo) carries in; jmp: the memset returns to the caller
     a.label('fend')
     a.addq('l', 8, 'a7')
     a.raw(W(0x4CDF) + W(0x1C18))           # movem.l (a7)+,d3-d4/a2-a4
@@ -1155,6 +1194,8 @@ def apply_football(orig, b, base=0x220000, ram=FB_RAM, prof=None):
     assert b[base:end_lim] == b'\xff' * (end_lim - base), 'stains ROM area not free'
     sites = {FB_DEATH_SITE: '4243162a0037', FB_PASS_SITE: '700111c0e6bc', FB_PSTART_SITE: '23fcffff1504ffffe6be',
              FB_STEP_SITE: '5239ffffe6c2', FB_FOLLOW_SITE: '508f4cdf1c18', FB_OVL_SITE: '4eb9000c4f88', FB_RSTEP_SITE: '162f00513e2f0052', FB_REXIT_SITE: '4fef01284cdf3cf8'}
+    for at in FB_NEWGAME_SITES:
+        sites[at] = '4eb9000dfc2c'
     for at, hx in sites.items():
         assert b[at:at + len(hx) // 2].hex() == hx == orig[at:at + len(hx) // 2].hex(), hex(at)
     a0, a1 = fb_art()
@@ -1178,9 +1219,11 @@ def apply_football(orig, b, base=0x220000, ram=FB_RAM, prof=None):
     b[FB_STEP_SITE:FB_STEP_SITE + 6] = J(a.labels['step'])
     b[FB_RSTEP_SITE:FB_RSTEP_SITE + 8] = J(a.labels['rstep']) + W(0x4E71)
     b[FB_REXIT_SITE:FB_REXIT_SITE + 8] = W(0x4EF9) + L(a.labels['rexit']) + W(0x4E71)
+    for at in FB_NEWGAME_SITES:
+        b[at:at + 6] = J(a.labels['ngame'])
     return end, {'rom': [hex(base), hex(end)], 'ram': [hex(ram & 0xFFFFFF), hex((ram + 12 + 6 * FB_N + 22 - 1) & 0xFFFFFF)],
                  'tiles': [hex(FB_T0), hex(FB_T0 + FB_NT - 1), hex(FB_T1), hex(FB_T1 + FB_NT1 - 1)], 'splats_max': FB_N,
-                 'entry': {k: hex(v) for k, v in a.labels.items() if k in ('death', 'pass', 'fend', 'pcore', 'fart', 'pstart', 'step', 'rstep', 'rexit', 'words')},
+                 'entry': {k: hex(v) for k, v in a.labels.items() if k in ('death', 'pass', 'ngame', 'fend', 'pcore', 'fart', 'pstart', 'step', 'rstep', 'rexit', 'words')},
                  'sites': [hex(x) for x in sites], 'listing_lines': len(lst)}
 
 

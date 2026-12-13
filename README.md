@@ -48,7 +48,7 @@ Teams, rinks, hazards, AI and controls are unchanged.
 Download `XMLH_v1.0.bps` from the release and apply it to a clean ROM with any BPS patcher (Floating IPS, beat or Rom Patcher JS).
 
 - Clean ROM: Mutant League Hockey (USA, Europe), 2,097,152 bytes, CRC32 `3529180F`
-- Result: 4,194,304 bytes, CRC32 `443B9C34`
+- Result: 4,194,304 bytes, CRC32 `466DC65E`
 
 Set the Death Index to ANNIHILATION for the full carnage.
 

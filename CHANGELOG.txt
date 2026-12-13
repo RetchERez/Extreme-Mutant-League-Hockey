@@ -10,7 +10,7 @@ Gore
 - At most 3 added pieces per frame
 Extreme
 - Every big check throws a spray: blood, oil or bone chips by body type, goalies included
-- Lasting blood, oil and bone stains on the ice where players died; skeletons leave bones and skulls; cleared when the period ends; hidden in the replay until the death happens
+- Lasting blood, oil and bone stains on the ice where players died; skeletons leave bones and skulls; cleared when the period ends and at every new game, including after the attract demo and a forfeit; hidden in the replay until the death happens
 - Death Index ANNIHILATION deals 3x damage; fight chance per contact at ANNIHILATION $500 (was $288)
 - Reserve call-ups: with RESERVES ENABLED (now the default), when the bench has nobody healthy, a reserve with a new name and number takes the dead player's slot, so a game never ends for lack of players; DISABLED plays as the original
 - EXTREME setup-menu and playoff bracket logos
@@ -22,7 +22,7 @@ Fights
 Speed
 - Some of the game's own math and sprite routines run faster with exactly the same results; about 10% more game updates per second in live play
 Death replays
-- The lead-in before a replay is about half as long and black instead of plain ice
+- The lead-in before a replay is about half as long and black instead of plain ice, and stays the same length however many stains are on the ice
 - The game's own replay starts by itself after a death, in slow motion, starting just before it; any button skips it
 - A second death within about 45 seconds of play does not replay again
 Title screen

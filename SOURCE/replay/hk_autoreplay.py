@@ -55,7 +55,8 @@ HOOKS = {0x9D92: '4eb90001450c5278c2ce', 0xFCC0: '4eb9000048fc', 0x9E44: '3d7c00
 
 def ram(v):
     return dict(AUTO=v, PEND=v + 1, ARM=v + 2, TOTAL=v + 4, DEATHT=v + 6, START=v + 8, ACC=v + 10, HOLD=v + 12,
-                PREV=v + 14, FFI=v + 26, LASTT=v + 28, LASTV=v + 30, BACK=v + 32)   # PREV: 12 bytes; BACK: saved colour 0
+                PREV=v + 14, FFI=v + 26, LASTT=v + 28, LASTV=v + 30, BACK=v + 32, SKIP=v + 34)   # PREV: 12 bytes; BACK: saved colour 0;
+    # SKIP: byte, set while the auto replay skips ahead with the display off (read by src/extreme/stains.py HK_SKIPF)
 
 
 def code(org, v, before, after, maxage, hold, cool):
@@ -121,13 +122,16 @@ def code(org, v, before, after, maxage, hold, cool):
     ent['pre'] = a.here()
     a.move('w', '#1', R['FFI'])
     a.tst('b', R['AUTO']); a.br('beq', 'pre_on')
+    a.move('b', '#1', R['SKIP'])                                 # stains: no stain cells while skipping (src/extreme/stains.py)
     a.label('ff_loop')
     a.move('w', R['FFI'], 'd0'); a.addq('w', 1, 'd0'); a.cmp('w', R['START'], 'd0'); a.br('bcc', 'ff_last')
     a.jsr(0x9FEA); a.br('bsr', 'ff_frame'); a.addq('w', 1, R['FFI']); a.br('bra', 'ff_loop')
     a.label('ff_last')                                       # last skipped frame drawn in full: the replay opens on it
+    a.clr('b', R['SKIP'])                                        # (stains draw every shown splat once in this frame)
     a.move('w', R['FFI'], 'd0'); a.cmp('w', R['START'], 'd0'); a.br('bcc', 'pre_back')
     a.jsr(0x9FEA); a.jsr(0x9F82); a.addq('w', 1, R['FFI'])
     a.label('pre_back')                                      # colour 0 back
+    a.clr('b', R['SKIP'])
     a.raw(SR_PUSH + MASK_INT)
     a.tst('w', FADE0 + 6); a.br('beq', 'pb_still')
     a.move('w', R['BACK'], FADE0 + 2)                        # its fade-in still running: it goes on from black
@@ -190,6 +194,7 @@ def code(org, v, before, after, maxage, hold, cool):
 
 
 def apply(b, base, v, before=15, after=25, maxage=240, hold=40, cool=630):
+    assert (ram(v)['SKIP'] & 0xFFFFFF) == 0xFFF822, 'src/extreme/stains.py HK_SKIPF must match'
     for at, hx in HOOKS.items():
         assert bytes(b[at:at + len(hx) // 2]).hex() == hx, hex(at)
     blob, ent = code(base, v, before, after, maxage, hold, cool)
