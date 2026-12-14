@@ -84,6 +84,27 @@ SCHEDULES = {
               10: ['gibc_robot@0,3'], 11: ['gibc_robot@3,3'], 12: ['gibc_robot@6,3'],
               13: ['gibc_robot@9,3'], 14: ['gibc_robot@20,3']},
 }
+# Palette line 3 for a piece (2026-12-13, pink brains and guts). The drawer $156C6 XORs the piece's attribute byte into the
+# player's ($15752: move.w 2(a5),d0; eor.b d3,d0; move.w d0,2(a0,d4.w)), and the two teams use lines 1 and 2, so no piece
+# value gives line 3 for both. No original piece sets attribute bits 5-6 (25,496 checked), so bit 6 now means 'line 3'.
+LINE3_BIT = 0x40
+LINE3_SITE, LINE3_AT = 0x15752, 0x20FF00
+
+
+def line3_hook(orig, b):
+    old = bytes(orig[LINE3_SITE:LINE3_SITE + 10])
+    assert old[:6] == bytes.fromhex('302d0002b700') and old[6:8] == bytes.fromhex('3180') and b[LINE3_SITE:LINE3_SITE + 10] == old, old.hex()
+    store = old[6:10]
+    back = bytes.fromhex('4ef9') + struct.pack('>I', LINE3_SITE + 10)
+    code = (old[:4] + bytes.fromhex('08000006')           # move.w 2(a5),d0 ; btst #6,d0
+            + bytes.fromhex('660c') + old[4:6] + store + back      # bne gore ; eor.b d3,d0 ; store ; jmp back
+            + old[4:6] + bytes.fromhex('00000060') + store + back)  # gore: eor.b d3,d0 ; ori.b #$60,d0 ; store ; jmp back
+    assert b[LINE3_AT:LINE3_AT + len(code)] == b'\xff' * len(code)
+    b[LINE3_AT:LINE3_AT + len(code)] = code
+    b[LINE3_SITE:LINE3_SITE + 10] = bytes.fromhex('4ef9') + struct.pack('>I', LINE3_AT) + bytes.fromhex('4e714e71')
+    return {'line3_hook': hex(LINE3_SITE), 'code': [hex(LINE3_AT), hex(LINE3_AT + len(code))]}
+
+
 LIST_LEN = {2: 35, 3: 35, 4: 11}
 
 
@@ -187,7 +208,9 @@ def apply(orig, b, at, cap):
     for kind in gore_art.CLUSTERS:
         data = gore_art.cluster_tiles(kind, 'hockey'); assert cc + len(data) <= chi
         b[cc:cc + len(data)] = data
-        srcs['gibc_' + kind] = (struct.pack('>bbBBH', 0, 0, 5, sp_attr, cc // 32), (16, 16)); cc += len(data)
+        at3 = (sp_attr & ~0x60) | LINE3_BIT if kind in gore_art.CLUSTER_LINE3 else sp_attr
+        srcs['gibc_' + kind] = (struct.pack('>bbBBH', 0, 0, 5, at3, cc // 32), (16, 16)); cc += len(data)
+    report.append(line3_hook(orig, b))
     report.append({'cluster_tiles': hex(clo), 'cluster_bytes': cc - clo})
     for (sp, idx), sched in SCHEDULES.items():
         lst = U32(b, 0x1C48C + 4 * sp)

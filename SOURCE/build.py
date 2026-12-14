@@ -84,6 +84,8 @@ def football(src, out, manifest, cap, blood=False, blood_cap=None, title=False, 
         sys.path.insert(0, str(HERE / 'text')); import lines_patch
         assert len(b) == 0x400000 and b[0x3E0000:0x3F0000] == b'\xff' * 0x10000
         end, lines_report = lines_patch.football(b, 0x3E0000, 0x3F0000)
+        import fb_menu_words                                    # setup menu: PLAYOFFS -> BLOODBOWL (src/text/fb_menu_words.py)
+        parts_report['menu_words'] = fb_menu_words.apply(orig, b)
     if HITBLOOD['on']:                                           # spray on every big hit (src/extreme/hitblood.py)
         assert blood, '--hitblood needs --blood'
         sys.path.insert(0, str(HERE / 'extreme')); import hitblood
@@ -96,6 +98,8 @@ def football(src, out, manifest, cap, blood=False, blood_cap=None, title=False, 
         assert blood, '--extreme needs --blood (4 MiB ROM; boot sum recomputed below)'
         sys.path.insert(0, str(HERE / 'extreme')); import fb_rules
         parts_report['extreme_rules'] = fb_rules.apply(orig, b)
+        import apocalypse                                        # APOCALYPSE trick play (src/extreme/apocalypse.py)
+        parts_report['apocalypse'] = apocalypse.apply(orig, b)
     import fb_speed                                             # bit-exact faster routines (src/fixes/fb_speed.py)
     parts_report['speed'] = fb_speed.apply(orig, b)
     if blood or title or replay or lines:

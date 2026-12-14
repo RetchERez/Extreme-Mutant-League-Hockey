@@ -46,13 +46,12 @@ FLUID = {0: 'blood', 2: 'blood', 3: 'oil'}
 OIL_REMAP = {10: 11}
 # Debris (flesh groups 0 and 2 only; groups 1 and 3 each draw two different
 # team body types, skeleton/robot and robot/alien, so no shared debris fits them).
-GIB_ART = ['eye', 'flesh', 'bone', 'rib', 'chip', 'char', 'ember']
-# Fire-pit death ($D4698 after hazard type $2C38 at $C39F8; traced, QA section 13): every body
-# type is forced to group 0, variant 1, frames 42-43 (charred skeleton crumbling to ash).
-# Species-neutral extras only: charred lumps resting around the ash, embers rising.
-BURN = {'variant': 1, 'frames': {42: ['gib_ember@2,4', 'gib_ember@3,5', 'gib_char@20,0', 'gib_char@20,1', 'gib_char@20,2'],
-                                 43: ['gib_ember@5,6', 'gib_char@20,0', 'gib_char@20,1', 'gib_char@20,2', 'gib_char@20,3']}}
-GIB_SET = ['flesh', 'flesh', 'bone', 'flesh']    # four pieces per death, one per arc slot; no loose eye: the head is still drawn (qa/limbs/REPORT.md)
+GIB_ART = ['eye', 'flesh', 'bone', 'rib', 'chip', 'char', 'ember', 'brain', 'guts']
+# 2026-12-13: the old BURN extras (charred lumps + embers on group 0 variant 1 frames 42-43) are gone. Those
+# frames are the smoke at the end of the game's ordinary impact burst, so every hard tackle threw them
+# 50 px to both sides. Never add pieces there.
+LUNGE_STATE = 2   # the tackler's own dive, before any contact (measured: state 2 for 23 frames, then 24 on impact): no gore on its frames
+GIB_SET = ['brain', 'guts', 'bone', 'flesh']     # four pieces per death, one per arc slot (slots 0-1 fly in the explosion, all four rest); no loose eye: the head is still drawn (qa/limbs/REPORT.md). 2026-12-13: brain matter + guts
 GIB_STEP = 1                                      # physics steps per death frame
 
 
@@ -107,7 +106,10 @@ def apply(orig, b, at, offs_by_group, cap):
     # new debris art (src/gore_art.py), flesh groups only: single 8x8 tiles, same palette line as the splatter
     gattr = srcp['spray'][0][1] & ~0x18
     for name in GIB_ART:
-        srcp['gib_' + name] = (bytes([0, gattr, 0, 0, 0, 0]), gore_art.tile(name, 'football'), -1)
+        # the emitter's branch for these objects XORs the whole piece attr byte into the object's attr (palette bits 5-6
+        # included, $DABF6/$DAD82); groups 0 and 2 draw on palette line 1, so bits 0x40 (2) XOR 1 = line 3
+        at_ = (gattr & ~0x60) | 0x40 if name in gore_art.LINE3 else gattr   # measured: bits 0x60 gave line 2 -> object line 1
+        srcp['gib_' + name] = (bytes([0, at_, 0, 0, 0, 0]), gore_art.tile(name, 'football'), -1)
     for g in FLUID:
         r, (ot, fr, pc, art) = rec_of(b, g)
         nv = U16(b, r)
@@ -155,9 +157,10 @@ def apply(orig, b, at, offs_by_group, cap):
                     lying |= rel
             elif s not in (17, 27):
                 other |= rel
-        down_ok = sorted(f for f in down if f not in other and f >= 0)
+        lunge = state_rel_frames(orig, g, LUNGE_STATE, offs)
+        down_ok = sorted(f for f in down if f not in other and (f not in lunge or f in lying) and f >= 0)   # the flat pose ends the lunge too, but mostly means lying hit: it keeps the pool under the body
         variants = [U16(b, ot + 4 * v + 2) for v in range(nv)]
-        targets = {}; body0 = {}
+        targets = {}; body0 = {}; hitf = {base + f for base in variants for f in down_ok}
         for f in down_ok:
             roles = [pre + 'pool4'] if f in lying else [pre + 'splat', pre + 'spray']   # impact spray while hit/tumbling
             for base in variants:
@@ -185,12 +188,6 @@ def apply(orig, b, at, offs_by_group, cap):
                 if FLUID[g] == 'blood':   # debris stays where it landed until the body is gone
                     roles += [f'gib_{n}@20,{j}' for j, n in enumerate(GIB_SET)]
                 targets[variants[dv] + f] = roles
-            if g == 0:
-                for f, roles in BURN['frames'].items():
-                    if f not in other and f not in down:
-                        fi = variants[BURN['variant']] + f
-                        targets[fi] = roles
-                        body0[fi] = (-12, -24, 12, 0)   # ash heap footprint (frames 42-43 are a low pile)
             if FLUID[g] == 'blood':
                 fs, ns = U16(b, fr + 4 * (variants[dv] + lo)), U16(b, fr + 4 * (variants[dv] + lo) + 2)
                 for f in range(lo + 1, hi + 1):
@@ -224,7 +221,7 @@ def apply(orig, b, at, offs_by_group, cap):
                 p[1] &= ~0x18  # no flips on the copy; renderer mirrors the whole object
                 if k.endswith('spray') or k.endswith('splat'):
                     cy = (y0 + y1) // 2                      # bursts out from the body's sides, alternating
-                    side = (1 if (fi + j) % 2 else -1) * (1 if j == 0 else -1)
+                    side = (1 if fi in hitf or (fi + j) % 2 else -1) * (1 if j == 0 else -1)   # a hit keeps one side (it used to swap every step)
                     half = max(6, (x1 - x0) // 2)
                     x = cx + side * (half - 2) - w // 2
                     y = cy - h // 2 - (6 if j else 0)

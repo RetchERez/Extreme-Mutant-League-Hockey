@@ -10,7 +10,8 @@ Gore
 - At most 3 added pieces per frame
 Extreme
 - Every big check throws a spray: blood, oil or bone chips by body type, goalies included
-- Lasting blood, oil and bone stains on the ice where players died; skeletons leave bones and skulls; cleared when the period ends and at every new game, including after the attract demo and a forfeit; hidden in the replay until the death happens
+- Troll and goalie deaths throw brain matter, a loop of intestine and a bone, in pink flesh colors that are the same for every team
+- Lasting blood, guts, oil and bone stains on the ice where players died; every other troll or goalie death leaves a heap of intestines; skeletons leave bones and skulls; they land with the burst; cleared when the period ends and at every new game, including after the attract demo and a forfeit; hidden in the replay until the death happens
 - Death Index ANNIHILATION deals 3x damage; fight chance per contact at ANNIHILATION $500 (was $288)
 - Reserve call-ups: with RESERVES ENABLED (now the default), when the bench has nobody healthy, a reserve with a new name and number takes the dead player's slot, so a game never ends for lack of players; DISABLED plays as the original
 - EXTREME setup-menu and playoff bracket logos

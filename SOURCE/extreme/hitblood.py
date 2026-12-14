@@ -39,6 +39,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import gore_art            # noqa: E402
 import blood_football as bf  # noqa: E402
+import fb_sprord            # noqa: E402
+SPRORD = __import__('os').environ.get('HITBLOOD_FB_SPRORD', '1') == '1'   # env = QA A/B only
 
 U16 = lambda b, a: struct.unpack_from('>H', b, a)[0]
 U32 = lambda b, a: struct.unpack_from('>I', b, a)[0]
@@ -91,6 +93,7 @@ FB_FLUID = {0: 'blood', 1: 'bone', 2: 'blood', 3: 'oil'}
 FB_HIT_STATES = {2, 3, 4, 5, 15, 18, 24}     # same set blood_football bloodies
 # relative frame (frame - state-2 offset) -> flight step; >=5 = lying (landed)
 FB_T = {0: 2, 1: 3, 2: 5, 3: 5, 4: 7}
+FB_AIR = {0, 1, 2, 3, 4}      # relative frames still off the ground
 FB_VEL = [(-2, -4), (3, -5), (-1, -7)]       # px per step; gravity 3
 FB_G = 3
 FB_N = int(__import__('os').environ.get('HITBLOOD_FB_N', '2'))   # droplets per frame; 2 measured = cost of 1 in the heaviest pile-up (qa/hitblood/lost100_*), 3 cost one more late update; env = QA A/B only
@@ -166,7 +169,10 @@ def apply_football(orig, b, offs_by_group, cap):
             elif s not in (17, 27):
                 other |= rel
         base = offs[2]
-        hit = sorted(f for f in down if f not in other and f >= 0)
+        lunge = bf.state_rel_frames(orig, g, bf.LUNGE_STATE, offs)
+        # 2026-12-13: only frames of a body that has landed. Not the tackler's lunge (no contact yet), and no
+        # airborne droplets: they are glued to the body, so a held frame showed them frozen in mid-air.
+        hit = sorted(f for f in down if f not in other and f not in lunge and f >= 0 and f - offs[2] not in FB_AIR)
         variants = [U16(b, ot + 4 * v + 2) for v in range(nv)]
         attr = b[pc + 6 * U16(b, fr + 4 * (variants[0] + base)) + 1] & 0x01   # keep the body's priority bit
         # ---- copy frame table + pieces (tile words rebased), then append droplets
@@ -194,10 +200,14 @@ def apply_football(orig, b, offs_by_group, cap):
                 if room == 0:
                     continue
                 rel = f - base
+                on = U16(orig, ofr + 4 * fi + 2)               # this pose's own body outline
+                if on:
+                    box = bf.bbox([bytes(b[pc + 6 * (s + j): pc + 6 * (s + j + 1)]) for j in range(on)])
                 landed = rel not in FB_T
                 new = []
                 for slot in range(room):
-                    x, y = fly(slot, FB_T.get(rel, 0), box, FB_VEL, FB_G, landed)
+                    side = 1 if FB_VEL[slot][0] > 0 else -1       # on the ground, touching the body's edge
+                    x = max(-128, min(127, (box[2] - 7) if side > 0 else (box[0] - 1))); y = min(127, box[3] - 7 - 3 * slot)
                     tn = names[1] if landed else names[0]
                     fl = 0x08 if (FB_VEL[slot][0] < 0 and not landed) else 0
                     new.append(bytes([0, attr | fl]) + struct.pack('>H', tidx[tn]) + bytes([y & 255, x & 255]))
@@ -210,6 +220,9 @@ def apply_football(orig, b, offs_by_group, cap):
                 struct.pack_into('>H', b, nfr_tab + 4 * fi, idx); struct.pack_into('>H', b, nfr_tab + 4 * fi + 2, n + len(new))
                 added += len(new); changed += 1; per_frame[fi] = already + len(new)
         assert np_end <= hi, 'Football hitblood area overflow'
+        if SPRORD:   # gore pieces carry fb_sprord.GORE so they yield to bodies (fb_sprord.py)
+            mk, cf = fb_sprord.mark_group(orig, b, ofr, nfr_tab, cur_pc, nfr)
+            assert cf == 0, ('piece is both body and gore', g, cf)
         struct.pack_into('>I', b, rec + 14, nfr_tab)
         struct.pack_into('>I', b, rec + 18, cur_pc)
         struct.pack_into('>I', b, rec + 26, nart)
@@ -217,7 +230,14 @@ def apply_football(orig, b, offs_by_group, cap):
                                'art_old': hex(art), 'art_new': hex(nart), 'tile_shift': K, 'tiles': {n: hex(a) for n, a in tiles.items()},
                                'hit_frames_relative': hit, 'frames_changed': changed, 'pieces_added': added,
                                'max_added_per_frame_incl_existing': max(per_frame.values()) if per_frame else 0}
+        if SPRORD:
+            report['groups'][g]['gore_marked'] = mk
         cur = np_end
+    if SPRORD:
+        org = (cur + 0xFF) & ~0xFF
+        report['sprord'] = fb_sprord.apply(b, org)
+        cur = int(report['sprord']['end'], 16)
+        assert cur <= hi, 'Football hitblood area overflow (sprord)'
     report['end'] = hex(cur)
     return cur, report
 

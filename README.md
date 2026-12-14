@@ -9,7 +9,8 @@ A gore and personality update for Mutant League Hockey (Sega Genesis / Mega Driv
 **Gore**
 - Death effects for every body type: trolls and goalies bleed and throw flesh, bone and teeth; skeletons throw bones, a ribcage and a jaw; robots throw bolts, plates and springs and leak oil
 - Every big check throws a spray: blood, oil or bone chips by body type
-- Blood, oil and bone stains stay on the ice where players died, until the period ends
+- Troll and goalie deaths throw brain matter, a loop of intestine and a bone that land and stay
+- Blood, guts, oil and bone stains stay on the ice where players died, until the period ends
 - Debris drawn at the game's own sprite scale, in colors that match every team
 - Body parts add up: no extra eyes or a second skull; robots never bleed
 
@@ -39,7 +40,7 @@ Teams, rinks, hazards, AI and controls are unchanged.
 | | | |
 |---|---|---|
 | ![](SCREENSHOTS/01_title.png) | ![](SCREENSHOTS/02_menu_reserves_enabled_annihilation.png) | ![](SCREENSHOTS/03_playoff_bracket_extreme_logo.png) |
-| ![](SCREENSHOTS/04_coach_new_line_scampi.png) | ![](SCREENSHOTS/05_death_troll_ice_asylum.png) | ![](SCREENSHOTS/06_death_skeletons_frozen_palace.png) |
+| ![](SCREENSHOTS/04_coach_new_line_scampi.png) | ![](SCREENSHOTS/13_troll_brain_and_guts.png) | ![](SCREENSHOTS/06_death_skeletons_frozen_palace.png) |
 | ![](SCREENSHOTS/07_death_robot_prig_palace.png) | ![](SCREENSHOTS/08_bone_blood_stains_puck_dome.png) | ![](SCREENSHOTS/09_check_spray_prig_palace.png) |
 | ![](SCREENSHOTS/10_fight_late_stage.png) | ![](SCREENSHOTS/11_auto_replay_freeze_land.png) | ![](SCREENSHOTS/12_reserve_new_name_giblet.png) |
 
@@ -48,7 +49,7 @@ Teams, rinks, hazards, AI and controls are unchanged.
 Download `XMLH_v1.0.bps` from the release and apply it to a clean ROM with any BPS patcher (Floating IPS, beat or Rom Patcher JS).
 
 - Clean ROM: Mutant League Hockey (USA, Europe), 2,097,152 bytes, CRC32 `3529180F`
-- Result: 4,194,304 bytes, CRC32 `466DC65E`
+- Result: 4,194,304 bytes, CRC32 `AE52A770`
 
 Set the Death Index to ANNIHILATION for the full carnage.
 
