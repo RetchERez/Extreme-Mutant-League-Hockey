@@ -61,7 +61,7 @@ HOOKS = {0xBC8: '206d00324241',        # movea.l $32(a5),a0 / clr.w d1      (dam
 CHANCE_ORIG = (0x80, 0xC0, 0x120, 0x1B0, 0x288)
 CHANCE_FIGHT = (0x100, 0x160, 0x200, 0x280, 0x340)   # src/fight/fight_patch.py CHANCE_NEW
 # Death Index (1) ROUGH .. (5) ANNIHILATION
-MULT = (0x100, 0x100, 0x120, 0x140, 0x300)            # damage x1, x1, x1.125, x1.25, x3
+MULT = (0x100, 0x100, 0x120, 0x140, 0x168)            # damage x1, x1, x1.125, x1.25, x1.41 (about +30% deaths, user 2026-12-13; x3 was 2.4x)
 CHANCE = (0x100, 0x160, 0x200, 0x280, 0x500)          # fight chance per contact check ($700 put ~40% of play time on the fight screen)
 
 

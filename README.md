@@ -20,7 +20,7 @@ A gore and personality update for Mutant League Hockey (Sega Genesis / Mega Driv
 - Fights start more often at every Death Index setting
 
 **Extreme rules**
-- Death Index ANNIHILATION hits three times as hard: about twice as many deaths, and about twice as many fights
+- Death Index ANNIHILATION hits harder: about a third more deaths than the original, and about twice as many fights
 - RESERVES now starts ENABLED: a reserve with a new name and number takes a fallen player's place, so teams never run out; DISABLED plays as the original
 
 **Death replays**
@@ -49,7 +49,7 @@ Teams, rinks, hazards, AI and controls are unchanged.
 Download `XMLH_v1.0.bps` from the release and apply it to a clean ROM with any BPS patcher (Floating IPS, beat or Rom Patcher JS).
 
 - Clean ROM: Mutant League Hockey (USA, Europe), 2,097,152 bytes, CRC32 `3529180F`
-- Result: 4,194,304 bytes, CRC32 `AE52A770`
+- Result: 4,194,304 bytes, CRC32 `7D53158D`
 
 Set the Death Index to ANNIHILATION for the full carnage.
 
