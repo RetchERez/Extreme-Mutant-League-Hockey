@@ -77,7 +77,7 @@ def football(src, out, manifest, cap, blood=False, blood_cap=None, title=False, 
     if replay:
         sys.path.insert(0, str(HERE / 'replay')); import fb_autoreplay
         assert len(b) == 0x400000
-        end, replay_report = fb_autoreplay.apply(b, 0x3D0000, slow=6, before=28, after=34)   # ~5-6 s of 1/6-speed replay (user: 5-8 s)
+        end, replay_report = fb_autoreplay.apply(b, 0x3D0000, slow=6, before=28, after=34)   # ~5-6 s of 1/6-speed replay (5-8 s)
         assert end < 0x3E0000
     lines_report = None
     if lines:

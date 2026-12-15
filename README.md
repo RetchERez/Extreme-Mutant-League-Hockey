@@ -22,7 +22,7 @@ A gore and personality update for Mutant League Hockey (Sega Genesis / Mega Driv
 **Extreme rules**
 - Death Index ANNIHILATION hits harder: about a third more deaths than the original, and about twice as many fights
 - RESERVES now starts ENABLED: a reserve with a new name and number takes a fallen player's place, so teams never run out; DISABLED plays as the original
-- New Special Play APOCALYPSE, 4th in the Special Play list on the timeout screen, for every team: arm it like the other Special Plays, then hold A while your skater has the puck; for about 5 seconds every computer-run skater on both teams goes after the nearest opponent and checks him (goalies, the puck carrier and the skaters you control are left alone), then normal play goes on; once per team per game; computer teams call it now and then too; nothing is written on screen when it starts, the same as the other Special Plays
+- New Special Play APOCALYPSE, 4th in the Special Play list on the timeout screen, for every team: arm it like the other Special Plays, then hold A while your skater has the puck; for about 5 seconds every computer-run skater on both teams goes after the nearest opponent and checks him (goalies, the puck carrier and the skaters you control are left alone), then normal play goes on; once per team per game; computer teams call it now and then too; the word APOCALYPSE comes up for 2 seconds when it starts
 
 **Death replays**
 - The game's own replay runs by itself after a death, slowed down, starting just before it; any button skips it
@@ -50,7 +50,7 @@ Teams, rinks, hazards, AI and controls are unchanged.
 Download `XMLH_v1.0.bps` from the release and apply it to a clean ROM with any BPS patcher (Floating IPS, beat or Rom Patcher JS).
 
 - Clean ROM: Mutant League Hockey (USA, Europe), 2,097,152 bytes, CRC32 `3529180F`
-- Result: 4,194,304 bytes, CRC32 `3D5B8D82`
+- Result: 4,194,304 bytes, CRC32 `ED5D9D34`
 
 Set the Death Index to ANNIHILATION for the full carnage.
 

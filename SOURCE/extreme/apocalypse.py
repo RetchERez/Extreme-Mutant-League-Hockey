@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Football: APOCALYPSE, a defense Nasty Audible (user 2026-12-13: "all players attack all opposite players ... all
-tackle fest"; 2026-12-14: "Apocalypse should be a nasty audible, not a play"). Until 58E2BCED it was defense Special
+"""Football: APOCALYPSE, a defense Nasty Audible (2026-12-13: every player attacks the nearest opponent;
+2026-12-14: moved from a play to a Nasty Audible). Until 58E2BCED it was defense Special
 play 69; that version is kept in qa/fa/apocalypse_play_backup.py. The play tables are the game's own again.
 
 Research (clean ROM, qa/apoc, qa/aud):
@@ -33,7 +33,7 @@ HOOK_ORIG = '7000102a001f'              # moveq #0,d0 ; move.b $1f(a2),d0
 NAME = b'Apocalypse'
 LIVE = (6, 8, 9, 10, 11, 12, 13)        # ball-live modes of a scrimmage play
 CHASE = 61
-# Nasty audible (2026-12-14, user: "Apocalypse should be a nasty audible, not a play"). Defense audibles: at the line
+# Nasty audible (2026-12-14). Defense audibles: at the line
 # A opens the box ($FFE329 = 1), a second button picks the set (A, B = two sets of ordinary audibles, C = nasty), a
 # third picks the slot ($CEBA8 state machine; nasty -> $BAD04(team, slot)). Each team has 6 audible ids at $FF6EDC +
 # 6 * team (3 offense, 3 defense; built by $BABC8 from the team record long +$E; $FF = used up): slots A and B come

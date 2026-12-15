@@ -127,7 +127,7 @@ ART = {
         '........kkkkkg..'],
 }
 SETS = ('blood_a', 'blood_b', 'oil', 'bone')
-# Football guts (2026-12-13, user: brains and intestines, 'whatever is gorey enough'): every other flesh death leaves a
+# Football guts (2026-12-13, brains and intestines): every other flesh death leaves a
 # tangle of intestines (salmon/pink, palette line 3) in blood instead of the second blood layout. Football draws only the top half and turns it
 # 180 degrees for the bottom, so the heap is the top half twice. Same 2 tiles as blood_b: no new VRAM.
 ART['guts'] = [
@@ -863,7 +863,7 @@ FB_NEWGAME_SITES = (0xC0016, 0xD7DAA, 0xDAE1E)   # the game's three `jsr $DFC2C`
                              # on screen at any of them.
 
 
-# ---- kickable bones and skulls (user 2026-12-13: "bodyparts on field ... players run through them and they get pushed")
+# ---- kickable bones and skulls (2026-12-13: players who run through them push them)
 # Grid kicks: every update (the pass, $C6F94 / $C5062), a player or ref (actor slots 0-14) that moved 2-24 px and whose feet
 # ($2/$6 = world x/y) are inside a bone splat's 16x16 box knocks it FB_KICK cells the way he runs; the old cells are blanked
 # (only where they still hold the splat's own words) and the pass runs again, which draws it at the new cell. Blood and oil

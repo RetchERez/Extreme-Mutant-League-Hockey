@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Football setup menu: PLAYOFFS -> BLOODBOWL, CONTINUE PLAYOFFS -> RESUME BLOODBOWL (user 2026-12-13;
+"""Football setup menu: PLAYOFFS -> BLOODBOWL, CONTINUE PLAYOFFS -> RESUME BLOODBOWL (2026-12-13;
 CONTINUE BLOODBOWL would push the cursor's right skull off screen).
 The two strings ($A7A00, $A7A09) are read only through the pointers at $A79E8 / $A79EC; the first new one is one letter
 longer, so both live in their own ROM area and only the pointers change. The round names (Divisional Playoffs, League

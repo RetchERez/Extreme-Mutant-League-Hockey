@@ -124,7 +124,7 @@ ART = {
         '.R......',
         '.r..R...',
         '........'],
-    # 2026-12-13 Football explosion gibs (user: brains and intestines). The game still draws the head in its
+    # 2026-12-13 Football explosion gibs (brains and intestines). The game still draws the head in its
     # explosion frames, so this is spattered brain matter (folded pink, palette line 3), not a whole brain.
     'brain': [
         '........',
@@ -160,7 +160,7 @@ PAL = {
     'football': {'.': 0, 'K': 15, 'W': 12, 'G': 13, 'D': 14, 'R': 10, 'r': 11},
 }
 # Football palette line 3 is identical in all 22 team dumps (re/palettes/mlf_teams): 1 tan, 2 pale pink, 3 near-black
-# red, 5 dark red-brown, 7 salmon, 10 red, 13 red-orange, 15 black. Brain and guts use it (user: pink brains, guts the
+# red, 5 dark red-brown, 7 salmon, 10 red, 13 red-orange, 15 black. Brain and guts use it (pink brains, guts the
 # colour of guts); their pieces carry palette line 3 (src/blood_football.py).
 PAL['football3'] = {'.': 0, 'K': 15, 'P': 2, 'S': 7, 'M': 5, 'R': 10, 'T': 1, 'X': 13, 'r': 3}
 LINE3 = {'brain', 'guts'}
@@ -196,7 +196,7 @@ def used_indices(game):
 
 # Flight: (vx, vy) per debris slot, in pixels per animation step; gravity 2
 # (lands in 4-7 steps; pass a large t for debris already at rest).
-VEL = [(-5, -8), (5, -9), (-7, -6), (6, -7), (-4, -10), (4, -8), (-6, -9), (7, -6)]   # wide, high arcs (user: parts should fly more)
+VEL = [(-5, -8), (5, -9), (-7, -6), (6, -7), (-4, -10), (4, -8), (-6, -9), (7, -6)]   # wide, high arcs (parts should fly more)
 
 
 def debris_pos(slot, t, box):

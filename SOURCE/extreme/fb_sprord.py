@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Football: gore sprites yield to bodies (part of --hitblood, 2026-12-13).
 
-Why (user: "visual glitches during tackles"; qa/tackle): the game builds one sprite list per frame
+Why (visual glitches during tackles; qa/tackle): the game builds one sprite list per frame
 (RAM $FFE3E4, 80 entries, count $FFE67C, flushed to VRAM by $C7FBC). Each player's pieces go in
 as it is drawn ($C71BE for actors, $DA9F0 for other objects), and the list is cut at 80, so every
 blood / spray piece of a player drawn early took a slot from players drawn later: those lost
