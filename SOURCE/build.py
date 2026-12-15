@@ -196,6 +196,8 @@ def hockey(src, out, manifest, caps, blood=False, blood_cap=None, title=False, r
         assert blood, '--extreme needs --blood (4 MiB ROM)'
         sys.path.insert(0, str(HERE / 'extreme')); import hk_rules
         _, parts_report['extreme_rules'] = hk_rules.apply(orig, b)
+        import hk_apocalypse                                     # APOCALYPSE, a 4th Special Play (src/extreme/hk_apocalypse.py)
+        _, parts_report['apocalypse'] = hk_apocalypse.apply(orig, b)
     import hk_speed                                             # bit-exact faster routines (src/fixes/hk_speed.py)
     parts_report['speed'] = hk_speed.apply(orig, b)
     struct.pack_into('>I', b, 0x1FFD7C, sum(U32(b, i) for i in range(0, 0x1FFD60, 4) if i != 0x18C) & 0xffffffff)

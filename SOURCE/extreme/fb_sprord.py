@@ -20,7 +20,7 @@ Timing rule (qa/kick, qa/scramble): the game draws some sprites from its vblank 
 the list there, and that handler must finish its VRAM transfers inside vblank. A first version that
 scanned in those calls and renumbered all 80 links at the flush (~10000 extra cycles in vblank)
 scrambled the screen (192 events in 40000 frames; a bare delay loop in the same place did the same).
-Now draw calls at interrupt level >= 4 skip the scan, the flush only scans the few entries added
+Now draw calls at interrupt level >= 6 (the vblank handler; the game's main loop runs at mask 4, 2026-12-14 fix) skip the scan, the flush only scans the few entries added
 since the last scan and appends the side buffer, and game-time scans run with interrupts masked
 (a few hundred cycles), so the vblank flush never cuts into one. Result: bodies first, gore after them; when the list or a
 line is full it is gore that is not drawn. Gore now draws behind other players' bodies (it was
@@ -57,7 +57,11 @@ import os
 # nothing, flush only snapshots), for the A/B measure (tools/sprord_measure.py)
 QA_SNAP = os.environ.get('SPRORD_QA_SNAP') == '1'
 QA_NOREORDER = os.environ.get('SPRORD_QA_NOREORDER') == '1'
+QA_TAIL = os.environ.get('SPRORD_QA_TAIL') == '1'   # QA only: $FF09F4 += tail entries scanned at the flush, $FF09F6 += 1, $FF09F8 += GD
 SNAP, SNAPN, SNAPK = 0xFF0790, 0xFF078F, 0xFF078E
+GD, KSF = 0xFF0782, 0xFF0783        # v2: gore block size (top of the list RAM), kick-sprite pass done for this list
+BUDGET, VRAM_SAT, DMA = 0xFFE678, 0xFFFFA0, 0xDA0A8   # the game's DMA budget word, SAT VRAM address word, DMA routine (dest, src, words)
+SAT_LONG = 0xFFFFE3E4
 H_DRAW, H_EMIT, H_FLUSH = 0xC752A, 0xDADA4, 0xC7FBC
 H_RST1, H_RST2 = 0xC676A, 0xC7BEA   # the game's own list resets (screen set-up $C676A; tile-cache reset $C7B48 at $C7BEA)
 ORIG = {H_DRAW: bytes.fromhex('4CEE3CF8FFDC4E5E4E75'),         # movem.l -36(a6),d3-d7/a2-a5; unlk a6; rts
@@ -76,58 +80,92 @@ MASKS = {0xC7472: (bytes.fromhex('14114882'), bytes.fromhex('740FC411')),   # ac
 
 
 def snap(a):
-    """QA: copy d0 list entries to SNAP (d0 kept; uses d1/d2/a0/a1)."""
-    a.move('b', 'd0', SNAPN); a.addq('b', 1, SNAPK)
-    a.lea(SAT, 'a0'); a.lea(SNAP, 'a1'); a.move('w', 'd0', 'd1'); a.shift('lsl', 'w', 1, 'd1')
-    a.label('q_l'); a.tst('w', 'd1'); a.br('beq', 'q_e'); a.move('l', '(a0)+', '(a1)+'); a.subq('w', 1, 'd1'); a.br('bra', 'q_l'); a.label('q_e')
+    """QA: copy the list (CNT entries) and then the gore block (GD entries, chain order 79 down) to SNAP; count to SNAPN."""
+    a.movem_push(0b00000111, 0b00000011)
+    a.addq('b', 1, SNAPK); a.lea(SAT, 'a0'); a.lea(SNAP, 'a1')
+    a.moveq(0, 'd0'); a.move('b', CNT, 'd0'); a.move('w', 'd0', 'd2')
+    a.label('q_l'); a.tst('w', 'd0'); a.br('beq', 'q_g'); a.move('l', '(a0)+', '(a1)+'); a.move('l', '(a0)+', '(a1)+'); a.subq('w', 1, 'd0'); a.br('bra', 'q_l')
+    a.label('q_g'); a.moveq(0, 'd0'); a.move('b', GD, 'd0'); a.add('w', 'd0', 'd2'); a.lea(SAT + 8 * 79, 'a0')
+    a.label('q_l2'); a.tst('w', 'd0'); a.br('beq', 'q_e'); a.move('l', '(a0)', '(a1)+'); a.move('l', '4(a0)', '(a1)+'); a.raw(bytes.fromhex('41E8FFF8')); a.subq('w', 1, 'd0'); a.br('bra', 'q_l2')
+    a.label('q_e'); a.move('b', 'd2', SNAPN)
+    a.movem_pop(0b00000111, 0b00000011)
 
 
 def code(org):
     a = Asm(org)
     QA_FULL = QA_SNAP or QA_NOREORDER            # QA builds keep bit 7 until the flush so the snapshot can see it
-    # ---------------- SCAN (interrupts masked by the caller): list[scanpos..count) -> unmarked entries stay
-    # (closed up; a moved entry gets link = new index + 1, as the game writes it), marked ones go to the side
-    # buffer with bit 7 already cleared. Cost scales with the entries added since the last scan only.
+    # ---------------- SCAN (interrupts masked by the caller), v2 2026-12-14:
+    # 1. bodies the game wrote over the gore block (list grew into it) win: GD shrinks to 80 - CNT;
+    # 2. list[scanpos..count): unmarked entries stay (closed up; a moved entry gets link = new index + 1, as the
+    #    game writes it), marked ones go to the side buffer (bit 7 cleared in release builds);
+    # 3. SPILL: side-buffer entries go to the top of the list RAM, slot 79 - GD, while that slot is past the bodies
+    #    (no room: dropped, as v1 dropped them at the append). The gore block is one chain 79 -> 78 -> ... -> 80-GD
+    #    (link 0 at its tail), so gore keeps the order it was drawn in and the vblank flush has nothing to copy.
+    # Cost scales with the entries added since the last scan only, and all of it runs in game time.
     a.label('scan')
-    if QA_NOREORDER:
-        a.rts()
-    a.movem_push(0b00001111, 0b00000111)         # d0-d3 / a0-a2
+    a.movem_push(0b00011111, 0b00000111)         # d0-d4 / a0-a2
     a.moveq(0, 'd0'); a.move('b', CNT, 'd0')
+    a.moveq(0, 'd4'); a.move('b', GD, 'd4')
+    a.cmpi('w', 80, 'd4'); a.br('bls', 's_g0'); a.moveq(0, 'd4'); a.label('s_g0')
+    a.moveq(80, 'd1'); a.sub('w', 'd4', 'd1'); a.cmp('w', 'd1', 'd0'); a.br('bls', 's_g1')
+    a.moveq(80, 'd4'); a.sub('w', 'd0', 'd4'); a.br('bcc', 's_g1'); a.moveq(0, 'd4'); a.label('s_g1')
     a.moveq(0, 'd1'); a.move('b', SCANPOS, 'd1')
     a.moveq(0, 'd2'); a.move('b', DEFCNT, 'd2')
     a.cmpi('w', MAXDEF, 'd2'); a.br('bls', 's_ok1'); a.moveq(0, 'd2'); a.label('s_ok1')
     a.cmp('w', 'd0', 'd1'); a.br('bls', 's_ok2'); a.moveq(0, 'd1'); a.moveq(0, 'd2'); a.label('s_ok2')
-    a.move('w', 'd1', 'd3'); a.shift('lsl', 'w', 3, 'd3'); a.lea(SAT, 'a0'); a.adda('w', 'd3', 'a0'); a.move('l', 'a0', 'a1')
-    a.move('w', 'd2', 'd3'); a.shift('lsl', 'w', 3, 'd3'); a.lea(DEF, 'a2'); a.adda('w', 'd3', 'a2')
-    a.move('w', 'd1', 'd3')                      # d3 = write index
-    a.label('s_loop')
-    a.cmp('w', 'd0', 'd1'); a.br('bcc', 's_done')
-    a.btst(7, '2(a0)'); a.br('beq', 's_keep')
-    a.cmpi('w', MAXDEF, 'd2'); a.br('bcc', 's_drop')
-    a.move('l', '(a0)+', '(a2)+'); a.move('l', '(a0)+', '(a2)+')
-    if not QA_FULL:
-        a.andi('b', 15, '-6(a2)')
-    a.addq('w', 1, 'd2'); a.br('bra', 's_next')
-    a.label('s_drop'); a.addq('l', 8, 'a0'); a.br('bra', 's_next')
-    a.label('s_keep')
-    a.cmpa('l', 'a0', 'a1'); a.br('beq', 's_same')
-    a.move('l', '(a0)+', '(a1)+'); a.move('l', '(a0)+', '(a1)+'); a.addq('w', 1, 'd3'); a.move('b', 'd3', '-5(a1)')
-    a.br('bra', 's_next')
-    a.label('s_same'); a.addq('l', 8, 'a0'); a.addq('l', 8, 'a1'); a.addq('w', 1, 'd3')
-    a.label('s_next'); a.addq('w', 1, 'd1'); a.br('bra', 's_loop')
-    a.label('s_done')
-    a.move('b', 'd3', CNT); a.move('b', 'd3', SCANPOS); a.move('b', 'd2', DEFCNT)
-    a.movem_pop(0b00001111, 0b00000111)
+    if QA_NOREORDER:                              # QA: v1.0 order, nothing moved (kick sprites still spill)
+        a.move('w', 'd0', 'd3')
+    else:
+        a.move('w', 'd1', 'd3'); a.shift('lsl', 'w', 3, 'd3'); a.lea(SAT, 'a0'); a.adda('w', 'd3', 'a0'); a.move('l', 'a0', 'a1')
+        a.move('w', 'd2', 'd3'); a.shift('lsl', 'w', 3, 'd3'); a.lea(DEF, 'a2'); a.adda('w', 'd3', 'a2')
+        a.move('w', 'd1', 'd3')                  # d3 = write index
+        a.label('s_loop')
+        a.cmp('w', 'd0', 'd1'); a.br('bcc', 's_done')
+        a.btst(7, '2(a0)'); a.br('beq', 's_keep')
+        a.cmpi('w', MAXDEF, 'd2'); a.br('bcc', 's_drop')
+        a.move('l', '(a0)+', '(a2)+'); a.move('l', '(a0)+', '(a2)+')
+        if not QA_FULL:
+            a.andi('b', 15, '-6(a2)')
+        a.addq('w', 1, 'd2'); a.br('bra', 's_next')
+        a.label('s_drop'); a.addq('l', 8, 'a0'); a.br('bra', 's_next')
+        a.label('s_keep')
+        a.cmpa('l', 'a0', 'a1'); a.br('beq', 's_same')
+        a.move('l', '(a0)+', '(a1)+'); a.move('l', '(a0)+', '(a1)+'); a.addq('w', 1, 'd3'); a.move('b', 'd3', '-5(a1)')
+        a.br('bra', 's_next')
+        a.label('s_same'); a.addq('l', 8, 'a0'); a.addq('l', 8, 'a1'); a.addq('w', 1, 'd3')
+        a.label('s_next'); a.addq('w', 1, 'd1'); a.br('bra', 's_loop')
+        a.label('s_done')
+    a.move('b', 'd3', CNT); a.move('b', 'd3', SCANPOS)
+    # spill d2 side-buffer entries (from the start of DEF) into the gore block
+    a.tst('w', 'd2'); a.br('beq', 'p_done')
+    a.lea(DEF, 'a2')
+    a.label('p_loop')
+    a.moveq(79, 'd1'); a.sub('w', 'd4', 'd1')    # slot = 79 - GD
+    a.cmp('w', 'd3', 'd1'); a.br('bcs', 'p_done')   # slot below the bodies' end: no room, the rest is dropped
+    a.move('w', 'd1', 'd0'); a.shift('lsl', 'w', 3, 'd0'); a.lea(SAT, 'a0'); a.adda('w', 'd0', 'a0')
+    a.move('l', '(a2)+', '(a0)+'); a.move('l', '(a2)+', '(a0)+')
+    a.clr('b', '-5(a0)')                          # new tail: link 0
+    a.tst('w', 'd4'); a.br('beq', 'p_first')
+    a.move('b', 'd1', '3(a0)')                    # the old tail (slot + 1) now links to it
+    a.label('p_first')
+    a.addq('w', 1, 'd4'); a.subq('w', 1, 'd2'); a.br('bne', 'p_loop')
+    a.label('p_done')
+    a.clr('b', DEFCNT); a.move('b', 'd4', GD)
+    a.movem_pop(0b00011111, 0b00000111)
     a.rts()
     # ---------------- draw-call exits: scan in game time only. The game also draws from its vblank handler
-    # (interrupt level 6); those calls skip (the flush scans what they added), so the vblank handler, which
-    # must finish its VRAM transfers inside vblank, gets no extra work. Interrupts are masked during the scan
-    # so the vblank flush never runs in the middle of one.
+    # (interrupt level 6); those calls skip (the flush scans what they added). Interrupts are masked during the
+    # scan so the vblank flush never runs in the middle of one. The first game-time call of each list also runs
+    # HOOK (stains: kicked bones in flight), so that work is out of vblank as well.
     a.label('scan_m')
     a.raw(bytes.fromhex('40E7'))                 # move.w sr,-(a7)
     a.move('w', 'd0', '-(a7)')
-    a.move('w', '2(a7)', 'd0'); a.andi('w', 0x0700, 'd0'); a.cmpi('w', 0x0400, 'd0'); a.br('bcc', 'm_skip')
+    a.move('w', '2(a7)', 'd0'); a.andi('w', 0x0700, 'd0')
+    if QA_TAIL:   # QA only: $FF09FA += calls, $FF09FC += calls skipped (level >= 4), $FF09FE = last skipped SR level
+        a.addq('w', 1, 0xFF09FA); a.cmpi('w', 0x0600, 'd0'); a.br('bcs', 'm_qa'); a.addq('w', 1, 0xFF09FC); a.move('w', 'd0', 0xFF09FE); a.label('m_qa')
+    a.cmpi('w', 0x0600, 'd0'); a.br('bcc', 'm_skip')
     a.raw(bytes.fromhex('007C0700'))             # ori #$0700,sr
+    a.tst('b', KSF); a.br('bne', 'm_k'); a.move('b', '#1', KSF); a.br('bsr', 'hook'); a.label('m_k')
     a.br('bsr', 'scan')
     a.label('m_skip')
     a.move('w', '(a7)+', 'd0')
@@ -135,49 +173,73 @@ def code(org):
     a.rts()
     a.label('draw_x'); a.br('bsr', 'scan_m'); a.raw(ORIG[H_DRAW])
     a.label('emit_x'); a.br('bsr', 'scan_m'); a.raw(ORIG[H_EMIT])
-    # ---------------- flush: scan the tail, append the side buffer while the list has room (links set as the
-    # game sets them), then the game's own flush (it writes link 0 on the last entry and DMAs the list)
+    # ---------------- flush (vblank): scan the few entries the vblank handler drew; no gore -> the game's own
+    # flush, unchanged. With gore: same DMA budget test as the game, last body links to slot 79, gore tail link 0,
+    # then two DMAs (bodies, gore block). Nothing is copied here.
     a.label('hook')                              # stains.py (kicked bones in flight) puts a jmp here; rts without it
     a.rts(); a.nop(); a.nop()
     a.label('flush')
     a.tst('b', CNT)                              # the game's list is empty (e.g. after its own reset at a screen set-up):
-    a.br('bne', 'f_have')                        # forget the side buffer, add nothing, the game's flush returns 0 as before
-    a.clr('b', SCANPOS); a.clr('b', DEFCNT)
+    a.br('bne', 'f_have')                        # forget the gore, add nothing, the game's flush returns 0 as before
+    a.label('f_none')
+    a.clr('b', SCANPOS); a.clr('b', DEFCNT); a.clr('b', GD); a.clr('b', KSF)
     a.jmp(FLUSH_EMPTY)
     a.label('f_have')
+    if QA_TAIL:
+        a.move('w', 'd0', '-(a7)'); a.moveq(0, 'd0'); a.move('b', CNT, 'd0'); a.raw(bytes.fromhex('903900FF0500'))   # sub.b SCANPOS,d0
+        a.raw(bytes.fromhex('D17900FF09F4')); a.addq('w', 1, 0xFF09F6); a.moveq(0, 'd0'); a.move('b', GD, 'd0'); a.raw(bytes.fromhex('D17900FF09F8')); a.move('w', '(a7)+', 'd0')
     a.raw(bytes.fromhex('40E7'))                 # move.w sr,-(a7)   (also called in game time, from $D239E)
     a.raw(bytes.fromhex('007C0700'))             # ori #$0700,sr
+    a.tst('b', KSF); a.br('bne', 'f_k'); a.br('bsr', 'hook'); a.label('f_k')   # a list with no game-time draw
     a.br('bsr', 'scan')
-    a.br('bsr', 'hook')
-    a.movem_push(0b00000111, 0b00000011)         # d0-d2 / a0-a1
-    a.moveq(0, 'd0'); a.move('b', CNT, 'd0')
-    a.moveq(0, 'd2'); a.move('b', DEFCNT, 'd2')
-    a.lea(DEF, 'a1')
-    a.move('w', 'd0', 'd1'); a.shift('lsl', 'w', 3, 'd1'); a.lea(SAT, 'a0'); a.adda('w', 'd1', 'a0')
-    a.label('f_app')
-    a.tst('w', 'd2'); a.br('beq', 'f_rel')
-    a.cmpi('w', 80, 'd0'); a.br('bcc', 'f_rel')
-    a.move('l', '(a1)+', '(a0)+'); a.move('l', '(a1)+', '(a0)+'); a.addq('w', 1, 'd0'); a.move('b', 'd0', '-5(a0)')
-    a.subq('w', 1, 'd2'); a.br('bra', 'f_app')
-    a.label('f_rel')
-    a.move('b', 'd0', CNT)
-    if QA_FULL:                                  # QA builds: snapshot with the marks, then clear them
-        snap(a)
-        a.lea(SAT, 'a0'); a.moveq(0, 'd1')
-        a.label('f_rl')
-        a.cmp('w', 'd0', 'd1'); a.br('bcc', 'f_end')
-        a.andi('b', 15, '2(a0)'); a.addq('w', 1, 'd1'); a.move('b', 'd1', '3(a0)'); a.addq('l', 8, 'a0'); a.br('bra', 'f_rl')
-        a.label('f_end')
-    a.clr('b', SCANPOS); a.clr('b', DEFCNT)
-    a.movem_pop(0b00000111, 0b00000011)
     a.raw(bytes.fromhex('46DF'))                 # move.w (a7)+,sr
-    a.tst('b', CNT); a.br('bne', 'f_go'); a.jmp(FLUSH_EMPTY)
-    a.label('f_go'); a.jmp(FLUSH_GO)
-    # ---------------- the game's list resets also empty the side buffer (stale gore never carries into a new list)
+    if QA_SNAP:
+        snap(a)
+    if QA_FULL:                                  # QA builds: clear the marks in both blocks now
+        a.movem_push(0b00000011, 0b00000001)
+        a.lea(SAT, 'a0'); a.moveq(0, 'd0'); a.move('b', CNT, 'd0')
+        a.label('f_c1'); a.tst('w', 'd0'); a.br('beq', 'f_c2'); a.andi('b', 15, '2(a0)'); a.addq('l', 8, 'a0'); a.subq('w', 1, 'd0'); a.br('bra', 'f_c1')
+        a.label('f_c2'); a.lea(SAT + 8 * 79, 'a0'); a.moveq(0, 'd0'); a.move('b', GD, 'd0')
+        a.label('f_c3'); a.tst('w', 'd0'); a.br('beq', 'f_c4'); a.andi('b', 15, '2(a0)'); a.raw(bytes.fromhex('41E8FFF8')); a.subq('w', 1, 'd0'); a.br('bra', 'f_c3')
+        a.label('f_c4')
+        a.movem_pop(0b00000011, 0b00000001)
+    a.tst('b', GD); a.br('bne', 'f_gore')
+    a.tst('b', CNT); a.br('beq', 'f_none')       # every entry was gore and none had room
+    a.clr('b', SCANPOS); a.clr('b', DEFCNT); a.clr('b', KSF)
+    a.jmp(FLUSH_GO)                              # the game's flush: link 0 on the last entry, budget test, DMA, count 0
+    a.label('f_gore')
+    a.movem_push(0b00001111, 0b00000001)         # d0-d3 / a0
+    a.moveq(0, 'd0'); a.move('b', CNT, 'd0')     # bodies (may be 0)
+    a.moveq(0, 'd1'); a.move('b', GD, 'd1')
+    a.move('w', 'd0', 'd2'); a.add('w', 'd1', 'd2'); a.shift('lsl', 'w', 2, 'd2')   # words for both DMAs
+    a.move('w', BUDGET, 'd3'); a.cmp('w', 'd2', 'd3'); a.br('ble', 'f_skip')        # as the game: budget <= need -> not now
+    a.sub('w', 'd2', 'd3'); a.move('w', 'd3', BUDGET)
+    a.tst('w', 'd0'); a.br('beq', 'f_nob')
+    a.lea(SAT, 'a0'); a.move('w', 'd0', 'd2'); a.shift('lsl', 'w', 3, 'd2'); a.adda('w', 'd2', 'a0')
+    a.move('b', '#79', '-5(a0)')                 # last body -> head of the gore chain
+    a.move('w', 'd0', 'd3'); a.shift('lsl', 'w', 2, 'd3')
+    a.move('w', 'd3', '-(a7)'); a.move('l', '#%d' % SAT_LONG, '-(a7)'); a.move('w', VRAM_SAT, '-(a7)')
+    a.jsr(DMA); a.addq('l', 8, 'a7')
+    a.label('f_nob')
+    a.moveq(80, 'd2'); a.sub('w', 'd1', 'd2'); a.shift('lsl', 'w', 3, 'd2')   # byte offset of the gore block
+    a.lea(SAT, 'a0'); a.adda('w', 'd2', 'a0')
+    a.clr('b', '3(a0)')                          # its tail (lowest slot) ends the chain
+    a.move('w', 'd1', 'd3'); a.shift('lsl', 'w', 2, 'd3')
+    a.move('w', 'd3', '-(a7)'); a.move('l', 'a0', '-(a7)'); a.move('w', VRAM_SAT, 'd3'); a.add('w', 'd2', 'd3'); a.move('w', 'd3', '-(a7)')
+    a.jsr(DMA); a.addq('l', 8, 'a7')
+    a.clr('b', CNT); a.clr('b', SCANPOS); a.clr('b', DEFCNT); a.clr('b', GD); a.clr('b', KSF)
+    a.movem_pop(0b00001111, 0b00000001)
+    a.jmp(FLUSH_EMPTY)                           # d0 = count = 0: done
+    a.label('f_skip')                            # not enough DMA budget this vblank: keep everything, the game retries
+    a.tst('w', 'd0'); a.br('bne', 'f_sk2'); a.clr('b', GD)   # (a gore-only list is dropped instead)
+    a.label('f_sk2')
+    a.movem_pop(0b00001111, 0b00000001)
+    a.jmp(FLUSH_EMPTY)                           # d0 = count, as the game's own skip returns
+    # ---------------- the game's list resets also empty the side buffer and the gore block
     a.label('rst1')
-    a.moveq(0, 'd0'); a.move('b', 'd0', CNT); a.clr('b', SCANPOS); a.clr('b', DEFCNT); a.rts()
+    a.moveq(0, 'd0'); a.move('b', 'd0', CNT); a.clr('b', SCANPOS); a.clr('b', DEFCNT); a.clr('b', GD); a.clr('b', KSF); a.rts()
     a.label('rst2')
-    a.move('b', 'd0', CNT); a.move('w', 'd0', 0xFFFFFF74); a.clr('b', SCANPOS); a.clr('b', DEFCNT); a.rts()
+    a.move('b', 'd0', CNT); a.move('w', 'd0', 0xFFFFFF74); a.clr('b', SCANPOS); a.clr('b', DEFCNT); a.clr('b', GD); a.clr('b', KSF); a.rts()
     return a
 
 

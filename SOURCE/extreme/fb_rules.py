@@ -61,7 +61,7 @@ NAMEBASE = 0xD523
 NNAMES = 120
 TABLE = 0xBB1EA
 TABLE_ORIG = bytes([0x08, 0x0A, 0x0D, 0x1E, 0x01])
-TABLE_NEW = bytes([0x08, 0x0C, 0x10, 0x3C, 0x01])   # Bloody/Rough unchanged (nasty-audible checks)
+TABLE_NEW = bytes([0x08, 0x0C, 0x10, 0x2A, 0x01])   # Bloody/Rough unchanged (nasty-audible checks); Annihilation 42 = about +30% deaths (user, 2026-12-13; 60 was too much)
 RESERVE_TOKENS = 250                     # per team; 30 ran out in one high-DI half (qa/rules/fullgame)
 HOOKS = {0xB1CFC: '4eb9000b1d38', 0xB1A4E: '4eb9000b1ad0'}
 NAME_HOOKS = {0xBA166: '43f90000d523d2d3', 0xD810E: '43f90000d523d2d0'}

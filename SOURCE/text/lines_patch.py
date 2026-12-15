@@ -96,6 +96,19 @@ def football(b, base, limit):
     last = max(e[2] for e in E)
     text, _ = fb_msgs.lzss_dec(b, fb_msgs.TXT, last + 400)
     text = bytearray(text[:text.index(0, last) + 1])
+    # 2026-12-14: defense Nasty Audible C is Apocalypse now (src/extreme/apocalypse.py); Kill Ref is offense C only.
+    # The six original kill-the-ref lines (situation 17) say "Nasty Audible C": add " on offense". Later offsets shift.
+    edited = 0
+    for i in sorted(range(len(E)), key=lambda i: -E[i][2]):         # from the last string back: earlier offsets stay valid
+        sit, fl, off = E[i]
+        if sit != 17: continue
+        end = text.index(0, off); j = bytes(text[off:end]).find(b'Nasty Audible C')
+        assert j >= 0 and bytes(text[off:end]).count(b'Nasty Audible C') == 1, text[off:end]
+        ins = b' on offense'; at = off + j + len(b'Nasty Audible C')
+        text[at:at] = ins; edited += 1
+        E = [(s2, f2, o2 + len(ins) if o2 > off else o2) for (s2, f2, o2) in E]
+    assert edited == 6 and bytes(text).count(b'Nasty Audible C') == 6 == bytes(text).count(b'Nasty Audible C on offense')
+    last = max(e[2] for e in E)
     # first run of each (situation, speaker) key
     runs = {}
     for i, (sit, fl, off) in enumerate(E):

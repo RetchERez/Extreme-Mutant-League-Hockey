@@ -24,7 +24,7 @@ FOOTBALL key (situation, speaker) -> lines; '~9' = opponent team.
   situations 15/20 is the referee.
   Situations: 4 way ahead, 5 ahead, 6 tied, 7 behind, 8 way behind,
   15 ref takes a bribe, 17 coach suggests killing the ref (always ends
-  "Use Nasty Audible C."), 20 new ref, 21/22 pre-game vs much better/better
+  "Use Nasty Audible C on offense."), 20 new ref, 21/22 pre-game vs much better/better
   team, 23 even, 24 weaker team, 25 won, 26 lost.
 """
 
@@ -243,12 +243,12 @@ FOOTBALL = {
         "Thank you kindly. Suddenly I can't see a thing your team does. Must be something in my eye. Probably a dollar bill.",
         'Pleasure doing business with you. My kids will eat this week, and the other team will eat dirt.',
     ],
-    (17, 0): ["The ref has called nine penalties on us. My big old wife only calls eight on me, and she's mean. Use Nasty Audible C."],
-    (17, 1): ["That ref is throwing more flags than a parade. Let's give him a parade of his own. A slow one. Use Nasty Audible C."],
-    (17, 2): ["That ref has a reservation at my place downstairs. Let's help him get there early. Use Nasty Audible C."],
-    (17, 3): ["That ref is BLIND! My blood pressure is so high my eyeballs are popping! Let's see how HIS eyeballs pop! Use Nasty Audible C."],
-    (17, 4): ['That ref keeps calling penalties on us. I tried talking nice to him. Talking nice is hard. Use Nasty Audible C.'],
-    (17, 5): ['Referee unit returning false outputs. Recommend immediate decommissioning, followed by scrap. Use Nasty Audible C.'],
+    (17, 0): ["The ref has called nine penalties on us. My big old wife only calls eight on me, and she's mean. Use Nasty Audible C on offense."],
+    (17, 1): ["That ref is throwing more flags than a parade. Let's give him a parade of his own. A slow one. Use Nasty Audible C on offense."],
+    (17, 2): ["That ref has a reservation at my place downstairs. Let's help him get there early. Use Nasty Audible C on offense."],
+    (17, 3): ["That ref is BLIND! My blood pressure is so high my eyeballs are popping! Let's see how HIS eyeballs pop! Use Nasty Audible C on offense."],
+    (17, 4): ['That ref keeps calling penalties on us. I tried talking nice to him. Talking nice is hard. Use Nasty Audible C on offense.'],
+    (17, 5): ['Referee unit returning false outputs. Recommend immediate decommissioning, followed by scrap. Use Nasty Audible C on offense.'],
     (20, 6): [
         "I'm the new ref. The last ref had an accident. Several accidents, all at once. I plan to be a lot more careful.",
         "I'm the new ref. I know every rule in the book, and I'm willing to forget any of them for the right price.",

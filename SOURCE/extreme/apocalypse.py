@@ -1,36 +1,26 @@
 #!/usr/bin/env python3
-"""Football: APOCALYPSE trick play (user 2026-12-13: a new trick like the ref one, "all players attack all opposite
-players ... all tackle fest"; after a death the play goes on as the game does, then the game carries on as normal).
+"""Football: APOCALYPSE, a defense Nasty Audible (user 2026-12-13: "all players attack all opposite players ... all
+tackle fest"; 2026-12-14: "Apocalypse should be a nasty audible, not a play"). Until 58E2BCED it was defense Special
+play 69; that version is kept in qa/fa/apocalypse_play_backup.py. The play tables are the game's own again.
 
-Research (clean ROM, qa/apoc):
-- Play records: 24 bytes each at $B96B2 + 24 * play (name ptr, flags, formation ptr, assignment ptr, ptr, position in the
-  category, category, mirror). Offense plays 4-42, defense 43-68. The defense category "Special" starts at 63 (start table
-  $B96A0 + 4) with 6 plays (count table $B96AB + 4 = $B96AF): Punt Ret, Punt Block, FG Block, DpPrevent, Prevent, Bribe Ref.
-  The game's trick play is Bribe Ref (offense 35, defense 68 = $44, once a game: $B5BE8 / $D7A12).
-  Play 69 is therefore the next Special play: the menu reads start + scroll + window, wrapped by the count.
-- The records are read with short PC-relative addresses by the play set-up code right after the table ($B9FA4-$BA4BC,
-  e.g. lea $B96B6(pc)) and with absolute addresses by the menus ($B2EBE, $B48D0) and $D3104, so the table cannot move.
-  The play-name strings sit right after record 68 ($B9D2A-$B9F8B) and only the records point at them, so the names move
-  to this module's area and record 69 takes their first 24 bytes.
-- Current play word $FFE336: low byte = offense play, high byte = defense play (bit 7 of each = mirrored).
+Research (clean ROM, qa/apoc, qa/aud):
 - Actors: $FFF504 + 128 * slot (0-6 / 7-13 teams, 14 ref); +0 state, +$1E team, +$1F AI behaviour (0-78, jump table at
   $D4868 dispatched at $D4848), +$20 slot, +$2E target actor. Behaviour 15 = chase the ball carrier (sets +$2E = carrier,
   then falls into 61); behaviour 61 ($D5472) = chase actor +$2E and dive at it ($D355C reach test, $CDACA dive), which the
   collision code ($C27CE, state 13) turns into a hit on whoever is in the way (damage $C2B3C), carrier or not.
-  $FFFD24 / $FFFD25 = actor slot each pad controls; $FFE6B2 = ball carrier; $FFFD3D = game mode.
+  $FFFD24 / $FFFD25 = actor slot each pad controls; $FFE6B2 = ball carrier (long); $FFFD3D = game mode.
+- Nasty audibles: see the comment at AFLAG below. Only the pad input code calls the dispatchers ($CED58 -> $BAD04
+  defense, $CF1FC -> $BAE82 offense), so the CPU never calls one.
 
-Apocalypse = record 69 "Apocalypse", Blitzkrieg's formation and assignments (everyone rushes at the snap), and one hook:
-$D4848 (moveq #0,d0; move.b $1F(a2),d0 = the behaviour dispatch of every actor, every update) -> jsr APOC, which, while
-the defense play is 69 and the ball is live (modes 6, 8-13), shows APOCALYPSE once at the snap with the game's own
-timed top-line message ($FFFD3B countdown, $FFFD4A text; the field draw prints it in the big letters of FUMBLE /
-RECOVERS; FLAG $FFF3C3 stops repeats and is cleared on
-every other play), points every computer-run player of both teams except the
-ball carrier at the nearest standing opponent (+$2E) with behaviour 61, then does the two original instructions.
-The brawl lasts BRAWL updates from the snap ($FFE666 = 0 at the snap, one per update); then, for 4 updates, every
-player still on behaviour 61 is put on the game's own behaviour 15 (chase the ball carrier; the carrier's own team
-turns that into 9), so the down always ends: without it a carrier standing far from everyone was never chased and the
-play never ended (qa/apoc/stress s3: 43000 frames in mode 6). Nothing else changes: deaths, whistles, scoring and the next play are the game's own. The CPU's own defense calls do
-not read the category tables, so only a player picks Apocalypse (any number of times a game).
+One hook: $D4848 (moveq #0,d0; move.b $1F(a2),d0 = the behaviour dispatch of every actor, every update) -> jsr APOC,
+which, while AFLAG is set and the ball is live (modes 6, 8-13), shows APOCALYPSE once at the snap with the game's own
+timed top-line message ($FFFD3B countdown, $FFFD4A text; FLAG $FFF3C3 stops repeats and is cleared on every other
+play), points every computer-run player of both teams except the ball carrier at the nearest standing opponent (+$2E)
+with behaviour 61, then does the two original instructions. The brawl lasts BRAWL updates from the snap ($FFE666 = 0
+at the snap, one per update); after that, every player still on behaviour 61 (whenever his dispatch next runs) is put
+on the game's own behaviour 15 (chase the ball carrier; the carrier's own team turns that into 9), so the down always
+ends. Deaths, whistles, scoring and the next play are the game's own. Like every audible it can be called once until
+the game rebuilds the audible list ($BABC8: game start, halftime $DC90A / $DC9FC, $D30A2).
 """
 import struct, sys
 from pathlib import Path
@@ -38,16 +28,25 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'replay'))
 from asm68k import Asm, listing
 
 ORG, END = 0x240000, 0x242000          # free ($FF) in every Football build
-REC, NREC, RSZ = 0xB96B2, 69, 24
-NAMES0, NAMES1 = 0xB9D2A, 0xB9F8C       # name strings (only the records point here)
-COUNT_SPECIAL = 0xB96AF                 # defense category 4 (Special) play count
 HOOK = 0xD4848
 HOOK_ORIG = '7000102a001f'              # moveq #0,d0 ; move.b $1f(a2),d0
-PLAY = 69
-TEMPLATE = 58                           # Blitzkrieg
 NAME = b'Apocalypse'
 LIVE = (6, 8, 9, 10, 11, 12, 13)        # ball-live modes of a scrimmage play
 CHASE = 61
+# Nasty audible (2026-12-14, user: "Apocalypse should be a nasty audible, not a play"). Defense audibles: at the line
+# A opens the box ($FFE329 = 1), a second button picks the set (A, B = two sets of ordinary audibles, C = nasty), a
+# third picks the slot ($CEBA8 state machine; nasty -> $BAD04(team, slot)). Each team has 6 audible ids at $FF6EDC +
+# 6 * team (3 offense, 3 defense; built by $BABC8 from the team record long +$E; $FF = used up): slots A and B come
+# from the team, slot C is always Kill Ref (offense id 8, $BAC40; defense id 3, $BAC74). $BAD04 dispatches the
+# defense id through the word table $BAD96 (id + 1), names from the pointer table $A7BE6 (also read by the team
+# screen $BB930). Defense id 3 (case $BAE12, "Kill the ref!") becomes Apocalypse: new name, and the case only sets
+# AFLAG and joins the common exit $BAE5E (name message; the slot pointer left in $FF6EEC is marked used by the game
+# at the end of the play, $BAA8C, like every other audible). Kill Ref stays as offense audible C.
+# AFLAG $FFFD6A: a byte no code in the ROM names, inside both blocks the game clears itself: $FFFD5C x 16 at every
+# play reset ($BAAB4) and $FFFD64 x 8 when a defense nasty audible is called ($BAD18, before the case runs).
+AFLAG = 0xFFFD6A
+AUD_CASE, AUD_EXIT, AUD_NAME, AUD_SLOT_C = 0xBAE12, 0xBAE5E, 0xA7BE6 + 4 * 3, 0xBAC74
+AUD_CASE_ORIG = '2ebc000bac904eb9000d94e4'      # move.l #$BAC90,(a7) ; jsr $D94E4  ("Kill the ref!" message)
 CARRIER = 15                            # the game's own: target = ball carrier; own team -> 9
 FLAG = 0xFFF3C3                         # banner shown this snap (spare byte of the rules tokens $FFF3C0-$FFF3C3)
 # the game's timed top-line message (player names at the line-up): the field draw at $D8776 prints the text at
@@ -64,8 +63,7 @@ DOWNMASK = sum(1 << s for s in DOWN)
 def build(org):
     a = Asm(org); ent = {'apoc': a.here()}
     a.movem_push(0b11110, 0b0011)
-    a.move('w', 0xFFE336, 'd0'); a.shift('lsr', 'w', 8, 'd0'); a.andi('b', 0x7F, 'd0')
-    a.cmpi('b', PLAY, 'd0'); a.br('bne', 'clrout')
+    a.tst('b', AFLAG); a.br('beq', 'clrout')              # set by the defense nasty audible C, cleared by the game per play
     a.move('b', 0xFFFD3D, 'd0')
     a.cmpi('b', 6, 'd0'); a.br('beq', 'live')
     a.cmpi('b', 8, 'd0'); a.br('bcs', 'out')
@@ -83,7 +81,9 @@ def build(org):
     a.cmp('b', 0xFFFD24, 'd1'); a.br('beq', 'out')
     a.cmp('b', 0xFFFD25, 'd1'); a.br('beq', 'out')
     a.move('w', 0xFFE666, 'd0'); a.cmpi('w', BRAWL, 'd0'); a.br('bcs', 'brawl')
-    a.cmpi('w', BRAWL + 3, 'd0'); a.br('bhi', 'out')                         # brawl over: hand the brawlers back
+    # brawl over: hand the brawlers back, whenever their dispatch next runs (2026-12-14: a 4-update window missed
+    # players lying on the ground then; they stayed on 61 and fought on, so the carrier was never reached:
+    # qa/final_e/apoc seed 3, 6013 frames in one down)
     a.cmpi('b', CHASE, '$1F(a2)'); a.br('bne', 'out')
     a.move('b', '#%d' % CARRIER, '$1F(a2)'); a.br('bra', 'out')               # 15: chase the carrier (own team: 9)
     a.label('brawl')
@@ -121,40 +121,24 @@ def build(org):
 def apply(orig, b):
     assert len(b) == 0x400000 and b[ORG:END] == b'\xff' * (END - ORG), 'apocalypse area not free'
     assert orig[HOOK:HOOK + 6].hex() == HOOK_ORIG and b[HOOK:HOOK + 6].hex() == HOOK_ORIG
-    assert orig[REC:NAMES1] == b[REC:NAMES1] and orig[COUNT_SPECIAL] == 6 == b[COUNT_SPECIAL]
-    assert orig[NAMES0:NAMES0 + 4] == b'\0\0\0\0' and orig[NAMES1 - 10:NAMES1] == b'Bribe Ref\0'
+    assert orig[AUD_CASE:AUD_CASE + 12].hex() == AUD_CASE_ORIG == b[AUD_CASE:AUD_CASE + 12].hex()
+    assert struct.unpack_from('>I', orig, AUD_NAME)[0] == 0xA7B69 and orig[0xA7B69:0xA7B72] == b'Kill Ref\0'
+    assert struct.unpack_from('>h', orig, 0xBAD96 + 2 * 4)[0] == AUD_CASE - 0xBAD96      # defense audible id 3 -> this case
+    assert orig[AUD_SLOT_C:AUD_SLOT_C + 4].hex() == '16fc0003'                           # move.b #3,(a3)+ : defense slot C = id 3
     a, ent = build(ORG)
     blob = a.bytes()
-    names = ORG + ((len(blob) + 15) & ~15)
-    # move the names: same strings, same order, plus the new one
-    nb = bytearray(b'\0'); empty = names
-    newptr = {}
-    for i in range(NREC):
-        p = struct.unpack_from('>I', orig, REC + RSZ * i)[0]
-        if p == NAMES0 or p == 0:
-            newptr[i] = empty; continue
-        assert NAMES0 < p < NAMES1, (i, hex(p))
-        s = orig[p:orig.index(b'\0', p)]
-        newptr[i] = names + len(nb); nb += s + b'\0'
-    apoc_name = names + len(nb); nb += NAME + b'\0'
-    assert names + len(nb) <= BANSTR
+    name = ORG + ((len(blob) + 15) & ~15)
+    assert name + len(NAME) + 1 <= BANSTR
     b[BANSTR:BANSTR + 11] = b'apocalypse\0'
     b[ORG:ORG + len(blob)] = blob
-    b[names:names + len(nb)] = nb
-    for i, p in newptr.items():
-        struct.pack_into('>I', b, REC + RSZ * i, p)
-    b[NAMES0:NAMES1] = b'\0' * (NAMES1 - NAMES0)
-    t = REC + RSZ * TEMPLATE
-    rec = bytearray(orig[t:t + RSZ])
-    struct.pack_into('>I', rec, 0, apoc_name)
-    # bytes 20/21 (position, category) are read only by the menu ($B48FC) to pick the diagram frame ($B435A -> $C2D8C);
-    # there is no frame for Special #7 (blank box, qa/apoc/special.png), so keep Blitzkrieg's (1, 0): its formation
-    # is the one used. The menu order comes from the start/count tables, not from these bytes.
-    b[REC + RSZ * PLAY:REC + RSZ * PLAY + RSZ] = rec
-    b[COUNT_SPECIAL] = 7
+    b[name:name + len(NAME) + 1] = NAME + b'\0'
+    struct.pack_into('>I', b, AUD_NAME, name)                                 # defense audible id 3 is now called Apocalypse
+    # its case: set the flag and join the common exit (the audible name message, as every other audible)
+    b[AUD_CASE:AUD_CASE + 12] = bytes.fromhex('13FC0001') + struct.pack('>I', AFLAG | 0xFF000000) + bytes.fromhex('6000') + struct.pack('>h', AUD_EXIT - (AUD_CASE + 10))
     b[HOOK:HOOK + 6] = b'\x4e\xb9' + struct.pack('>I', ent['apoc'])
-    return {'area': f'${ORG:06X}-${names + len(nb) - 1:06X}', 'hook': f'${HOOK:06X}', 'play': PLAY,
-            'record': rec.hex(), 'names_moved_to': f'${names:06X}', 'listing': listing(bytes(blob), ORG)}
+    return {'area': f'${ORG:06X}-${name + len(NAME):06X}', 'hook': f'${HOOK:06X}', 'audible': 'defense C (id 3)',
+            'audible_case': f'${AUD_CASE:06X}', 'audible_name_ptr': f'${AUD_NAME:06X}', 'flag': f'${AFLAG:06X}',
+            'listing': listing(bytes(blob), ORG)}
 
 
 if __name__ == '__main__':
