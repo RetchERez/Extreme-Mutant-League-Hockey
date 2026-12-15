@@ -36,7 +36,7 @@ A gore and personality update for Mutant League Hockey (Sega Genesis / Mega Driv
 **Speed**
 - Some of the game's own math and sprite routines run faster with exactly the same results; about 10% more game updates per second in live play
 
-Teams, rinks, hazards, AI and controls are unchanged.
+Teams, rinks, hazards and controls are unchanged, and so is the AI outside an APOCALYPSE brawl.
 
 | | | |
 |---|---|---|
@@ -56,8 +56,8 @@ Set the Death Index to ANNIHILATION for the full carnage.
 
 ## Known limits
 
-- Tested in the BlastEm and PicoDrive emulators; not yet tested on real hardware or flash carts
+- Tested in the BlastEm, PicoDrive and Genesis Plus GX emulators; not yet tested on real hardware or flash carts
 - A slot's reserve names repeat after 3 call-ups
-- Full seasons, playoffs, passwords and 2-player matches have not been played through
+- Playoffs, passwords, 2-player matches and APOCALYPSE were tested in emulators with scripted input, not by hand
 
 No ROMs are included. `SOURCE/build.py` rebuilds the result byte for byte from the clean ROM.
