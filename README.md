@@ -61,3 +61,7 @@ Set the Death Index to ANNIHILATION for the full carnage.
 - Playoffs, passwords, 2-player matches and APOCALYPSE were tested in emulators with scripted input, not by hand
 
 No ROMs are included. `SOURCE/build.py` rebuilds the result byte for byte from the clean ROM.
+
+---
+
+Unofficial fan project. Ownership, reuse and warranty: [legal notice](LEGAL.md)
